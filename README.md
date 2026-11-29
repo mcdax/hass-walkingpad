@@ -129,6 +129,24 @@ This integration supports three BLE communication protocols:
 
 The original protocol used by most KingSmith/WalkingPad devices, based on the `ph4-walkingpad` library. Communicates over BLE service `0xFE00`. This is the default for all devices except those matched below.
 
+#### Early A1 (WPA1F, 2019): telemetry only
+
+The observed BLE name **`Walkingpad`** (lowercase `p`) selects a compatibility
+profile for an early A1 exposing FE01/FE02 under service FEE7. This profile
+validates the service/characteristics, uses Write Without Response for status
+queries, and reassembles fragmented status indications before checking their
+checksum. Other device names retain the existing controller paths.
+
+Only status queries have been verified on this hardware. Belt, speed, stop and sound
+controls are therefore not offered for this profile, even with remote control
+enabled in the integration options. The transport also rejects every write
+except the status query. Stay Connected and Reconnect remain available.
+
+Stationary status reception has been tested on a physical WPA1F; readings during
+walking and motor control have not been verified. An unrecognized raw belt-state
+code is left unknown rather than interpreted as running/stopped; speed and mode
+are still reported. The phone app and HA share the device's single BLE connection.
+
 ### FTMS (Fitness Machine Service)
 
 Newer KingSmith treadmills (BLE names such as `KS-HD-*`, `KS-AP-*`, `KS-MC21-*`) use the standard Bluetooth FTMS protocol (service `0x1826`) instead of the proprietary WiLink protocol. The integration auto-detects which protocol to use based on the device's BLE advertisement name. If the name entered during manual setup doesn't match a known prefix, the integration remembers the name the treadmill advertises once Home Assistant has seen it (this needs a scan response, i.e. reasonable signal at an active proxy) and otherwise probes the device's services.

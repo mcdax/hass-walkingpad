@@ -25,10 +25,10 @@ from walkingpad_controller import (
     BeltState,
     OperatingMode,
     TreadmillStatus,
-    WalkingPadController,
 )
 
 from .const import WalkingPadMode, WalkingPadStatus
+from .legacy_a1 import A1CompatibleController as WalkingPadController
 
 # The library does its own 5-attempt internal retry on connect() with 3 s
 # between attempts (~16 s wasted on a single "no-slot" cycle). Our coordinator
@@ -227,6 +227,11 @@ class WalkingPad:
     def supports_sound(self) -> bool:
         """Whether the buzzer can be switched."""
         return self._controller.supports_sound
+
+    @property
+    def supports_remote_control(self) -> bool:
+        """Whether this model supports commands that control the belt."""
+        return self._controller.supports_remote_control
 
     @property
     def connection_status(self) -> WalkingPadConnectionStatus:

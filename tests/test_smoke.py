@@ -24,6 +24,7 @@ class FakeDevice:
     speed_increment = 0.1
     stay_connected = True
     supports_sound = True
+    supports_remote_control = True
 
     def __init__(self, protocol):
         self.protocol = protocol
@@ -72,6 +73,24 @@ def setup_entities(monkeypatch, protocol, options):
 
     asyncio.run(run())
     return entities, registry.removed
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_legacy_telemetry_profile_never_offers_control_entities(monkeypatch, mode):
+    monkeypatch.setattr(FakeDevice, "supports_remote_control", False)
+    monkeypatch.setattr(FakeDevice, "supports_sound", False)
+    entities, removed = setup_entities(monkeypatch, const.ProtocolType.WILINK, {
+        "remote_control_enabled": True, "preferred_mode": mode,
+    })
+    assert not any(isinstance(entity, (
+        switch.WalkingPadBeltSwitchBase, switch.WalkingPadSoundSwitch,
+        number.WalkingPadSpeedNumberEntity, button.WalkingPadStopSessionButton,
+    )) for entity in entities)
+    assert any(isinstance(entity, switch.WalkingPadStayConnectedSwitch) for entity in entities)
+    assert f"switch.{MAC}-walkingpad_belt_switch" in removed
+    assert f"switch.{MAC}-walkingpad_sound" in removed
+    assert f"number.{MAC}-walkingpad_speed" in removed
+    assert f"button.{MAC}-walkingpad_stop_session" in removed
 
 
 @pytest.mark.parametrize(

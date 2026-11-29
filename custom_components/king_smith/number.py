@@ -40,15 +40,18 @@ async def async_setup_entry(
 
     remote_control_enabled = entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False)
     preferred_mode = entry.options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
+    entry_data: WalkingPadIntegrationData = hass.data[DOMAIN][entry.entry_id]
+    coordinator = entry_data["coordinator"]
 
-    if not (remote_control_enabled and preferred_mode == PREFERRED_MODE_MANUAL):
+    if not (
+        remote_control_enabled
+        and preferred_mode == PREFERRED_MODE_MANUAL
+        and coordinator.walkingpad_device.supports_remote_control
+    ):
         async_remove_stale_entities(
             hass, entry, "number", (SPEED_KEY, VIBRATION_KEY, INCLINE_KEY)
         )
         return
-
-    entry_data: WalkingPadIntegrationData = hass.data[DOMAIN][entry.entry_id]
-    coordinator = entry_data["coordinator"]
 
     entities: list[NumberEntity] = [WalkingPadSpeedNumberEntity(coordinator)]
     # Incline and vibration are Sperax P3 Max (WLT6200) features only.

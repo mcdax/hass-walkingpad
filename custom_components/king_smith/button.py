@@ -40,7 +40,10 @@ async def async_setup_entry(
     # the Stay-connected switch).
     async_add_entities([WalkingPadReconnectButton(coordinator)])
 
-    if entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False):
+    if (
+        coordinator.walkingpad_device.supports_remote_control
+        and entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False)
+    ):
         async_add_entities([WalkingPadStopSessionButton(coordinator)])
         return
 

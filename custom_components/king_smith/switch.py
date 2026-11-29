@@ -65,19 +65,23 @@ async def async_setup_entry(
     # Stay Connected switch is always created (not gated by remote_control)
     entities.append(WalkingPadStayConnectedSwitch(coordinator))
 
-    # Sound is a device setting, not belt control: not gated either.
+    # Sound is a device setting, not belt control: not gated by the user option.
     # After a restart the BLE name may not be known yet; keep the entity then.
-    if coordinator.walkingpad_device.supports_sound or er.async_get(
-        hass
-    ).async_get_entity_id(
-        "switch",
-        DOMAIN,
-        walkingpad_unique_id(coordinator.walkingpad_device, SOUND_KEY),
+    supports_control = coordinator.walkingpad_device.supports_remote_control
+    if supports_control and (
+        coordinator.walkingpad_device.supports_sound
+        or er.async_get(hass).async_get_entity_id(
+            "switch",
+            DOMAIN,
+            walkingpad_unique_id(coordinator.walkingpad_device, SOUND_KEY),
+        )
     ):
         entities.append(WalkingPadSoundSwitch(coordinator))
+    elif not supports_control:
+        async_remove_stale_entities(hass, entry, "switch", (SOUND_KEY,))
 
     # Belt control switches are gated by remote_control_enabled
-    if entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False):
+    if supports_control and entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False):
         preferred_mode = entry.options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
 
         if preferred_mode == PREFERRED_MODE_MANUAL:
