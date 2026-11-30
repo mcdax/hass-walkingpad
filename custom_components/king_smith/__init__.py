@@ -238,9 +238,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_TELEMETRY_ONLY: not supported}
         )
-        # An entry task: cancelled if the entry is unloaded meanwhile.
-        entry.async_create_background_task(
-            hass,
+        # Not an entry task: unloading the platforms may cancel those. An
+        # unload meanwhile is caught by the state and shutdown checks.
+        hass.async_create_task(
             _async_refresh_controls_for_capability(hass, entry, integration_data),
             f"king_smith refresh controls {entry.entry_id}",
         )
