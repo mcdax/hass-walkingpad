@@ -76,10 +76,26 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
         integration_data["options"] = options
         return
     async with integration_data["controls_lock"]:
+        if not _controls_reloadable(entry, integration_data):
+            return
         if not await _async_reload_control_platforms(hass, entry):
             return
     # Only now: after a failed unload the next options update retries.
     integration_data["options"] = options
+
+
+def _controls_reloadable(
+    entry: ConfigEntry, integration_data: WalkingPadIntegrationData
+) -> bool:
+    """Whether the control platforms may be reloaded now.
+
+    Check with controls_lock held: async_unload_entry holds it while
+    unloading, and afterwards the entry is no longer LOADED.
+    """
+    return (
+        entry.state is ConfigEntryState.LOADED
+        and not integration_data["coordinator"].shutting_down
+    )
 
 
 async def _async_reload_control_platforms(
@@ -112,14 +128,8 @@ async def _async_refresh_controls_for_capability(
     while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
         await asyncio.sleep(1)
     async with integration_data["controls_lock"]:
-        # Checked under the lock: async_unload_entry holds it while
-        # unloading, and the state is no longer LOADED by then.
-        if (
-            entry.state is not ConfigEntryState.LOADED
-            or integration_data["coordinator"].shutting_down
-        ):
-            return
-        await _async_reload_control_platforms(hass, entry)
+        if _controls_reloadable(entry, integration_data):
+            await _async_reload_control_platforms(hass, entry)
 
 
 @callback
