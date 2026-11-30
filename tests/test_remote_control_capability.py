@@ -92,3 +92,76 @@ def test_a_failing_callback_does_not_break_the_connection(monkeypatch):
     asyncio.run(pad.connect())
     assert pad.connection_status == walkingpad.WalkingPadConnectionStatus.CONNECTED
     assert seen == [False]
+
+
+# --- Refreshing the control platforms after learning ---------------------------
+
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
+
+import king_smith  # noqa: E402
+
+
+class FakeConfigEntries:
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def async_unload_platforms(self, entry, platforms):
+        self.calls.append("unload")
+        return True
+
+    async def async_forward_entry_setups(self, entry, platforms):
+        self.calls.append("setup")
+
+
+def refresh_env(state, *, shutting_down=False):
+    entries = FakeConfigEntries()
+    hass = types.SimpleNamespace(config_entries=entries)
+    entry = types.SimpleNamespace(entry_id="e1", state=state)
+    data = {
+        "coordinator": types.SimpleNamespace(shutting_down=shutting_down),
+        "controls_lock": asyncio.Lock(),
+    }
+    return hass, entry, data, entries
+
+
+def test_refresh_waits_for_setup_to_finish(monkeypatch):
+    hass, entry, data, entries = refresh_env(ConfigEntryState.SETUP_IN_PROGRESS)
+    real_sleep = asyncio.sleep
+
+    async def fast_sleep(seconds):
+        # Setup finishes while the refresh waits; nothing reloaded before.
+        assert entries.calls == []
+        entry.state = ConfigEntryState.LOADED
+        await real_sleep(0)
+
+    monkeypatch.setattr(king_smith.asyncio, "sleep", fast_sleep)
+    asyncio.run(king_smith._async_refresh_controls_for_capability(hass, entry, data))
+    assert entries.calls == ["unload", "setup"]
+
+
+@pytest.mark.parametrize("state,shutting_down", [
+    (ConfigEntryState.NOT_LOADED, False),  # unloaded meanwhile
+    (ConfigEntryState.SETUP_ERROR, False),
+    (ConfigEntryState.LOADED, True),
+])
+def test_refresh_skips_an_entry_that_is_going_away(state, shutting_down):
+    hass, entry, data, entries = refresh_env(state, shutting_down=shutting_down)
+    asyncio.run(king_smith._async_refresh_controls_for_capability(hass, entry, data))
+    assert entries.calls == []
+
+
+def test_refresh_is_serialized_with_options_reloads():
+    hass, entry, data, entries = refresh_env(ConfigEntryState.LOADED)
+
+    async def scenario():
+        await data["controls_lock"].acquire()
+        task = asyncio.create_task(
+            king_smith._async_refresh_controls_for_capability(hass, entry, data)
+        )
+        await asyncio.sleep(0)
+        assert entries.calls == []  # waits for the options reload
+        data["controls_lock"].release()
+        await task
+
+    asyncio.run(scenario())
+    assert entries.calls == ["unload", "setup"]

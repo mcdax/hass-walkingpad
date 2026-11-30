@@ -31,6 +31,7 @@ def _hass_and_entry(options, stored_options):
         data={const.DOMAIN: {
             "e1": {
                 "options": dict(stored_options),
+                "controls_lock": asyncio.Lock(),
                 "coordinator": types.SimpleNamespace(
                     set_idle_disconnect_minutes=lambda minutes: None
                 ),
