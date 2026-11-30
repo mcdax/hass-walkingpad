@@ -16,6 +16,8 @@ CONF_MAC: Final = "mac"
 CONF_NAME: Final = "name"
 # Name the treadmill advertises; the protocol is detected from it.
 CONF_BLE_NAME: Final = "ble_name"
+# Learned on connecting: the device only sends telemetry (early A1, WPA1F).
+CONF_TELEMETRY_ONLY: Final = "telemetry_only"
 CONF_PREFERRED_MODE: Final = "preferred_mode"
 # Minutes without belt movement after which the link is released even with
 # Stay connected on; 0 = never.

@@ -17,6 +17,7 @@ from .const import (
     CONF_IDLE_DISCONNECT_MINUTES,
     CONF_MAC,
     CONF_NAME,
+    CONF_TELEMETRY_ONLY,
     DEFAULT_IDLE_DISCONNECT_MINUTES,
     DOMAIN,
 )
@@ -142,7 +143,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     name = entry.data.get(CONF_NAME) or DOMAIN
     _async_migrate_entity_ids(hass, entry)
     _async_store_ble_name(hass, entry, _advertised_name(hass, address))
-    walkingpad_device = WalkingPad(name, ble_device, entry.data.get(CONF_BLE_NAME))
+    walkingpad_device = WalkingPad(
+        name,
+        ble_device,
+        entry.data.get(CONF_BLE_NAME),
+        telemetry_only=entry.data.get(CONF_TELEMETRY_ONLY, False),
+    )
     coordinator = WalkingPadCoordinator(hass, walkingpad_device, entry.entry_id)
     _apply_idle_disconnect(coordinator, entry)
 
@@ -174,6 +180,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             bluetooth.BluetoothScanningMode.PASSIVE,
         )
     )
+
+    @callback
+    def _async_remote_control_learned(supported: bool) -> None:
+        """Remember the capability and reload so the controls match it.
+
+        The library knows it only after connecting (from the GATT layout),
+        so the first connection of a new entry, or of an entry set up by an
+        older version, may change which control entities exist. This
+        happens once: afterwards the stored value applies from the start.
+        """
+        if coordinator.shutting_down:
+            return
+        _LOGGER.info(
+            "%s: remote control %s; reloading the entry",
+            entry.title,
+            "supported" if supported else "not supported (telemetry only)",
+        )
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_TELEMETRY_ONLY: not supported}
+        )
+        # Not an entry task: the reload unloads the entry, which would cancel it.
+        hass.async_create_task(
+            hass.config_entries.async_reload(entry.entry_id),
+            f"king_smith reload {entry.entry_id}",
+        )
+
+    walkingpad_device.register_capability_callback(_async_remote_control_learned)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

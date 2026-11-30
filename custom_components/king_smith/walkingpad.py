@@ -25,10 +25,10 @@ from walkingpad_controller import (
     BeltState,
     OperatingMode,
     TreadmillStatus,
+    WalkingPadController,
 )
 
 from .const import WalkingPadMode, WalkingPadStatus
-from .legacy_a1 import A1CompatibleController as WalkingPadController
 
 # The library does its own 5-attempt internal retry on connect() with 3 s
 # between attempts (~16 s wasted on a single "no-slot" cycle). Our coordinator
@@ -71,15 +71,23 @@ class WalkingPad:
     """
 
     def __init__(
-        self, name: str, ble_device: BLEDevice, ble_name: str | None = None
+        self,
+        name: str,
+        ble_device: BLEDevice,
+        ble_name: str | None = None,
+        telemetry_only: bool = False,
     ) -> None:
         """Create a WalkingPad object.
 
         ``name`` is the user-chosen display name. ``ble_name`` is the name
         the treadmill advertises; the controller falls back to it for
         protocol detection when the BLEDevice arrives without a name.
+        ``telemetry_only`` is what an earlier connection learned about the
+        device; it applies until this session's first connection.
         """
         self._name = name
+        self._telemetry_only = telemetry_only
+        self._capability_callbacks: list[Callable[[bool], None]] = []
         self._controller = WalkingPadController(
             ble_device=ble_device, name=ble_name or name
         )
@@ -191,6 +199,25 @@ class WalkingPad:
         """Register a callback fired when the BLE link drops."""
         self._disconnect_callbacks.append(callback)
 
+    def register_capability_callback(self, callback: Callable[[bool], None]) -> None:
+        """Register a callback fired when a connection changes remote control support.
+
+        It receives the new ``supports_remote_control`` value.
+        """
+        self._capability_callbacks.append(callback)
+
+    def _learn_capability(self) -> None:
+        """Take over what the library learned on connecting; notify on change."""
+        supported = self._controller.supports_remote_control
+        if supported is None or self._telemetry_only == (not supported):
+            return
+        self._telemetry_only = not supported
+        for callback in self._capability_callbacks:
+            try:
+                callback(supported)
+            except Exception:
+                _LOGGER.exception("Error in capability callback")
+
     # --- Properties ---
 
     @property
@@ -226,12 +253,19 @@ class WalkingPad:
     @property
     def supports_sound(self) -> bool:
         """Whether the buzzer can be switched."""
-        return self._controller.supports_sound
+        return self.supports_remote_control and self._controller.supports_sound
 
     @property
     def supports_remote_control(self) -> bool:
-        """Whether this model supports commands that control the belt."""
-        return self._controller.supports_remote_control
+        """Whether the belt can be controlled (False for the early A1).
+
+        The library decides this from the GATT layout once connected; until
+        then the value learned on an earlier connection applies.
+        """
+        supported = self._controller.supports_remote_control
+        if supported is None:
+            return not self._telemetry_only
+        return supported
 
     @property
     def connection_status(self) -> WalkingPadConnectionStatus:
@@ -376,6 +410,7 @@ class WalkingPad:
                 self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
                 return
             self._connection_status = WalkingPadConnectionStatus.CONNECTED
+            self._learn_capability()
             _LOGGER.info(
                 "Connected to WalkingPad via %s protocol",
                 self._controller.protocol.value,

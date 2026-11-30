@@ -131,21 +131,22 @@ The original protocol used by most KingSmith/WalkingPad devices, based on the `p
 
 #### Early A1 (WPA1F, 2019): telemetry only
 
-The observed BLE name **`Walkingpad`** (lowercase `p`) selects a compatibility
-profile for an early A1 exposing FE01/FE02 under service FEE7. This profile
-validates the service/characteristics, uses Write Without Response for status
-queries, and reassembles fragmented status indications before checking their
-checksum. Other device names retain the existing controller paths.
+An early A1 exposes the WiLink characteristics FE01/FE02 under service FEE7
+instead of FE00. `walkingpad-controller` recognizes it by this GATT layout,
+not by its name (it advertises `Walkingpad`, like other models), and then
+only reads its status. It reassembles fragmented status indications, checks
+their checksum, and writes nothing but the status query.
 
-Only status queries have been verified on this hardware. Belt, speed, stop and sound
-controls are therefore not offered for this profile, even with remote control
-enabled in the integration options. The transport also rejects every write
-except the status query. Stay Connected and Reconnect remain available.
+Only status queries have been verified on this hardware. Belt, speed, stop and
+sound controls are therefore not offered for this device, even with remote
+control enabled in the integration options. Stay Connected and Reconnect remain
+available. The integration learns this on the first connection and reloads the
+entry once; after that it is known from the start.
 
 Stationary status reception has been tested on a physical WPA1F; readings during
-walking and motor control have not been verified. An unrecognized raw belt-state
-code is left unknown rather than interpreted as running/stopped; speed and mode
-are still reported. The phone app and HA share the device's single BLE connection.
+walking have not been verified. An unrecognized raw belt-state code is left
+unknown rather than interpreted as running/stopped; speed and mode are still
+reported. The phone app and HA share the device's single BLE connection.
 
 ### FTMS (Fitness Machine Service)
 
