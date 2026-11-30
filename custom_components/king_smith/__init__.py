@@ -111,10 +111,13 @@ async def _async_refresh_controls_for_capability(
     """
     while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
         await asyncio.sleep(1)
-    if entry.state is not ConfigEntryState.LOADED:
-        return
     async with integration_data["controls_lock"]:
-        if integration_data["coordinator"].shutting_down:
+        # Checked under the lock: async_unload_entry holds it while
+        # unloading, and the state is no longer LOADED by then.
+        if (
+            entry.state is not ConfigEntryState.LOADED
+            or integration_data["coordinator"].shutting_down
+        ):
             return
         await _async_reload_control_platforms(hass, entry)
 
@@ -256,7 +259,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    data: WalkingPadIntegrationData | None = hass.data.get(DOMAIN, {}).get(
+        entry.entry_id
+    )
+    if data is None:
+        unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    else:
+        # Not while a reload of the control platforms runs, which could
+        # otherwise unload the same platform twice.
+        async with data["controls_lock"]:
+            unload_ok = await hass.config_entries.async_unload_platforms(
+                entry, PLATFORMS
+            )
+    if unload_ok:
         integration_data: WalkingPadIntegrationData | None = hass.data[DOMAIN].pop(
             entry.entry_id, None
         )

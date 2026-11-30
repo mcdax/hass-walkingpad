@@ -165,3 +165,40 @@ def test_refresh_is_serialized_with_options_reloads():
 
     asyncio.run(scenario())
     assert entries.calls == ["unload", "setup"]
+
+
+def test_refresh_does_nothing_after_a_concurrent_unload():
+    hass, entry, data, entries = refresh_env(ConfigEntryState.LOADED)
+    hass.data = {king_smith.DOMAIN: {"e1": {**data, "device": types.SimpleNamespace(close=lambda: None)}}}
+    unload_started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_unload(entry_, platforms):
+        entries.calls.append("unload-entry")
+        unload_started.set()
+        await release.wait()
+        return True
+
+    entries.async_unload_platforms = slow_unload
+
+    async def shutdown():
+        data["coordinator"].shutting_down = True
+
+    data["coordinator"].async_shutdown = shutdown
+    hass.data[king_smith.DOMAIN]["e1"]["coordinator"] = data["coordinator"]
+
+    async def scenario():
+        unload = asyncio.create_task(king_smith.async_unload_entry(hass, entry))
+        await unload_started.wait()
+        entry.state = ConfigEntryState.UNLOAD_IN_PROGRESS
+        refresh = asyncio.create_task(
+            king_smith._async_refresh_controls_for_capability(hass, entry, data)
+        )
+        await asyncio.sleep(0)
+        release.set()
+        assert await unload is True
+        entry.state = ConfigEntryState.NOT_LOADED
+        await refresh
+
+    asyncio.run(scenario())
+    assert entries.calls == ["unload-entry"]  # no second unload, no setup
