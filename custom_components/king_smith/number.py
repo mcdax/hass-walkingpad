@@ -57,7 +57,8 @@ async def async_setup_entry(
 
     entities: list[NumberEntity] = [WalkingPadSpeedNumberEntity(coordinator)]
     # Incline and vibration are Sperax P3 Max (WLT6200) features only.
-    if coordinator.walkingpad_device.protocol == ProtocolType.SPERAX:
+    # The protocol these platforms are set up with (see sensor.py).
+    if entry_data["protocol"] == ProtocolType.SPERAX.value:
         entities.append(WalkingPadInclineNumberEntity(coordinator))
         entities.append(WalkingPadVibrationNumberEntity(coordinator))
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import types
 
-import pytest
 
 from homeassistant.config_entries import ConfigEntryState
 
@@ -54,10 +53,7 @@ def _hass_and_entry(options, stored_options):
                     shutting_down=False,
                 ),
                 "device": FakeDevice(),
-                "incomplete_platforms": set(),
-                "platform_protocol": "wilink",
-                "pending_refresh": set(),
-                "refresh_task": None,
+                "protocol": "wilink",
             }
         }},
     )
@@ -258,17 +254,3 @@ def test_data_update_during_a_reload_does_not_skip_a_pending_change():
 
     asyncio.run(scenario())
     assert reload.seen == [True]
-
-
-def test_failed_reload_keeps_the_old_record():
-    hass, entry, entries = _hass_and_entry(
-        {"remote_control_enabled": True}, {"remote_control_enabled": False}
-    )
-
-    async def boom(entry_, platforms):
-        raise RuntimeError("setup failed")
-
-    entries.async_forward_entry_setups = boom
-    with pytest.raises(RuntimeError):
-        asyncio.run(king_smith.async_update_options(hass, entry))
-    assert hass.data[const.DOMAIN]["e1"]["options"] == {"remote_control_enabled": False}

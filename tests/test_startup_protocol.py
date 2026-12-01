@@ -88,7 +88,9 @@ def test_older_library_without_set_known_protocol(monkeypatch):
     # walkingpad-controller 1.2.0: no set_known_protocol, it probes as before.
     pad, learned = make_pad(monkeypatch, FakeController(known=False), protocol="wilink")
     asyncio.run(pad.connect())
-    assert pad.connected and learned == []
+    # Reported although stored: the integration compares it with what its
+    # platforms were set up with, not only with the stored value.
+    assert pad.connected and learned == ["wilink"]
 
 
 def test_unusable_stored_protocol_is_replaced_after_connecting(monkeypatch):
@@ -101,12 +103,12 @@ def test_unusable_stored_protocol_is_replaced_after_connecting(monkeypatch):
 
 @pytest.mark.parametrize("stored,connected,expected", [
     (None, "wilink", ["wilink"]),  # first connection of an entry
-    ("wilink", "wilink", []),
+    ("wilink", "wilink", ["wilink"]),  # once per session, whatever is stored
     ("wilink", "ftms", ["ftms"]),  # stale value, corrected by the library
     (None, "ftms", ["ftms"]),  # name-detected protocols are stored too
     (None, "unknown", []),
 ])
-def test_protocol_is_reported_only_on_change(monkeypatch, stored, connected, expected):
+def test_protocol_is_reported_once_per_session(monkeypatch, stored, connected, expected):
     pad, learned = make_pad(monkeypatch, FakeController(protocol=connected), protocol=stored)
     asyncio.run(pad.connect())
     reconnect(pad)
@@ -228,7 +230,7 @@ def test_restart_with_stored_protocol_needs_no_probe(ble):
     asyncio.run(pad.connect())
     assert pad.connected
     assert ble.log == ["wilink"]
-    assert learned == []
+    assert learned == ["wilink"]
     assert pad.supports_remote_control is False  # the live A1 layout decides
 
 

@@ -1,4 +1,4 @@
-"""Second review round: option guard, incomplete reloads, protocol refresh, connect wait."""
+"""Second review round: option guard, protocol refresh, connect wait."""
 
 from __future__ import annotations
 
@@ -97,28 +97,12 @@ def test_options_listener_hands_the_option_to_the_device_even_if_the_reload_fail
     assert device.remote_control_enabled == [False]  # ... but can't move the belt
 
 
-# --- An incomplete reload is retried even if the options switch back ---------
-
-
-def test_failed_unload_is_retried_after_the_option_is_switched_back():
-    hass, entry, entries = _hass_and_entry(
-        {"remote_control_enabled": False}, {"remote_control_enabled": True}
-    )
-    entries.unload_ok = False  # e.g. one of the platforms failed to unload
-    asyncio.run(king_smith.async_update_options(hass, entry))
-    entries.unload_ok = True
-    entry.options = {"remote_control_enabled": True}  # back to the old value
-    asyncio.run(king_smith.async_update_options(hass, entry))
-    # Others may have unloaded: set them all up again.
-    assert entries.set_up == [[Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]]
-    data = hass.data[const.DOMAIN]["e1"]
-    assert data["incomplete_platforms"] == set()
-    # Complete now: the next unchanged update reloads nothing.
-    asyncio.run(king_smith.async_update_options(hass, entry))
-    assert len(entries.set_up) == 1
+# --- A raising reload is retried when the option is switched back -------------
 
 
 def test_raising_setup_is_retried_after_the_option_is_switched_back():
+    # The cache records the options the platforms were set up from, so
+    # switching back is a change and reloads.
     hass, entry, entries = _hass_and_entry(
         {"remote_control_enabled": False}, {"remote_control_enabled": True}
     )
@@ -136,18 +120,6 @@ def test_raising_setup_is_retried_after_the_option_is_switched_back():
     assert entries.set_up == [[Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]]
 
 
-def test_incomplete_protocol_platforms_are_reloaded_with_the_next_options_update():
-    hass, entry, entries = _hass_and_entry(
-        {"remote_control_enabled": True}, {"remote_control_enabled": True}
-    )
-    data = hass.data[const.DOMAIN]["e1"]
-    data["incomplete_platforms"].add(Platform.SENSOR)  # a failed protocol refresh
-    asyncio.run(king_smith.async_update_options(hass, entry))
-    assert entries.set_up == [
-        [Platform.SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
-    ]
-
-
 # --- Protocol learned on connecting refreshes the protocol platforms ----------
 
 
@@ -157,7 +129,7 @@ def _refresh_env(platform_protocol, protocol_now):
     )
     entry.title = "WalkingPad"
     data = hass.data[const.DOMAIN]["e1"]
-    data["platform_protocol"] = platform_protocol
+    data["protocol"] = platform_protocol
     data["device"].protocol = types.SimpleNamespace(value=protocol_now)
     updates: list[dict] = []
 
@@ -197,7 +169,7 @@ def test_learned_protocol_reloads_the_protocol_platforms(setup_with, learned):
     assert updates[0]["data"]["protocol"] == learned
     assert entries.unloaded == [[Platform.SENSOR, Platform.NUMBER]]
     assert entries.set_up == [[Platform.SENSOR, Platform.NUMBER]]
-    assert data["platform_protocol"] == learned
+    assert data["protocol"] == learned
 
 
 @pytest.mark.parametrize(
@@ -219,28 +191,10 @@ def test_learned_protocol_without_entity_change_reloads_nothing(setup_with, lear
     assert tasks == [] and entries.unloaded == []
 
 
-def test_capability_and_protocol_learned_together_reload_once():
-    hass, entry, entries, data, updates, tasks = _refresh_env("wilink", "ftms")
-
-    async def scenario():
-        # Both arrive from the same connection (capability first).
-        king_smith._async_schedule_platform_refresh(
-            hass, entry, data, king_smith.CONTROL_PLATFORMS
-        )
-        king_smith._async_handle_protocol_learned(hass, entry, data, "ftms")
-        await asyncio.gather(*tasks)
-
-    asyncio.run(scenario())
-    assert len(tasks) == 1
-    assert entries.set_up == [
-        [Platform.SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
-    ]
-
-
 def test_capability_refresh_after_a_protocol_change_includes_the_sensors():
     # The capability refresh reloads the number platform (Sperax numbers
-    # depend on the protocol): it records the protocol for all protocol
-    # platforms, so the sensors must be set up with it as well.
+    # depend on the protocol): it sets up all protocol platforms with the
+    # current protocol, so the sensors must be reloaded as well.
     hass, entry, entries, data, updates, tasks = _refresh_env("wilink", "ftms")
 
     async def scenario():
@@ -253,7 +207,7 @@ def test_capability_refresh_after_a_protocol_change_includes_the_sensors():
     assert entries.set_up == [
         [Platform.SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
     ]
-    assert data["platform_protocol"] == "ftms"
+    assert data["protocol"] == "ftms"
 
 
 def test_protocol_learned_during_a_running_refresh_is_not_lost():

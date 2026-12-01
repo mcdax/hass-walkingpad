@@ -115,7 +115,9 @@ class WalkingPad:
         self._controller = WalkingPadController(
             ble_device=ble_device, name=ble_name or name
         )
-        self._known_protocol = self._apply_known_protocol(protocol)
+        self._apply_known_protocol(protocol)
+        # Protocol last reported to the protocol callbacks this session.
+        self._reported_protocol: str | None = None
         # An unsupported device is reported as an error once, not on every
         # reconnect attempt.
         self._unknown_protocol_reported = False
@@ -234,8 +236,8 @@ class WalkingPad:
         """
         self._capability_callbacks.append(callback)
 
-    def _apply_known_protocol(self, protocol: str | None) -> str | None:
-        """Hand a stored protocol to the library; return the one in use.
+    def _apply_known_protocol(self, protocol: str | None) -> None:
+        """Hand a stored protocol to the library.
 
         walkingpad-controller 1.2.0 has no ``set_known_protocol`` and probes
         as before. A value the library doesn't know is dropped (and replaced
@@ -243,27 +245,27 @@ class WalkingPad:
         """
         set_known_protocol = getattr(self._controller, "set_known_protocol", None)
         if not protocol or set_known_protocol is None:
-            return protocol
+            return
         try:
             set_known_protocol(protocol)
         except ValueError:
             _LOGGER.debug("Ignoring unknown stored protocol %r", protocol)
-            return None
-        return protocol
 
     def register_protocol_callback(self, callback: Callable[[str], None]) -> None:
-        """Register a callback fired when a connection used another protocol.
+        """Register a callback fired with the protocol of a connection.
 
-        It receives the ProtocolType value (e.g. ``"wilink"``) to store.
+        It receives the ProtocolType value (e.g. ``"wilink"``) on the first
+        connection of this session and whenever it changes; the caller
+        decides what to store or reload.
         """
         self._protocol_callbacks.append(callback)
 
     def _learn_protocol(self) -> None:
-        """Report the protocol of the connection if it differs from the stored one."""
+        """Report the protocol of the connection, unless already reported."""
         protocol = getattr(self._controller.protocol, "value", None)
-        if not protocol or protocol == "unknown" or protocol == self._known_protocol:
+        if not protocol or protocol == "unknown" or protocol == self._reported_protocol:
             return
-        self._known_protocol = protocol
+        self._reported_protocol = protocol
         for callback in self._protocol_callbacks:
             try:
                 callback(protocol)
@@ -598,6 +600,13 @@ class WalkingPad:
         if result is False:
             await self._run_command(command, required=True)
 
+    def _check_remote_control(self, belt_control: bool) -> None:
+        """Refuse a ``belt_control`` command while the option is off."""
+        if belt_control and not self._remote_control_enabled:
+            raise HomeAssistantError(
+                "Remote control is turned off in the WalkingPad integration options"
+            )
+
     async def _run_command_unlocked(
         self,
         command: Callable[[], Awaitable[object]],
@@ -622,10 +631,7 @@ class WalkingPad:
             if required:
                 raise HomeAssistantError("WalkingPad integration is unloading")
             return
-        if belt_control and not self._remote_control_enabled:
-            raise HomeAssistantError(
-                "Remote control is turned off in the WalkingPad integration options"
-            )
+        self._check_remote_control(belt_control)
         self._last_command_at = time.monotonic()
         if self._connection_status == WalkingPadConnectionStatus.CONNECTING:
             try:
@@ -654,6 +660,8 @@ class WalkingPad:
                 if required:
                     raise HomeAssistantError("Dropped: stop or pause was requested")
                 return
+            # Again: the option may have gone off while waiting for the link.
+            self._check_remote_control(belt_control)
             result = await command()
         except BleakError as err:
             _LOGGER.warning("Bluetooth error: %s", err)

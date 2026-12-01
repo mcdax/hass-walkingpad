@@ -100,6 +100,9 @@ from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 
 import king_smith  # noqa: E402
 
+# As scheduled by a learned capability.
+CONTROLS = king_smith.CONTROL_PLATFORMS
+
 
 class FakeConfigEntries:
     def __init__(self):
@@ -121,11 +124,8 @@ def refresh_env(state, *, shutting_down=False):
         "coordinator": types.SimpleNamespace(shutting_down=shutting_down),
         "controls_lock": asyncio.Lock(),
         "device": types.SimpleNamespace(protocol=types.SimpleNamespace(value="wilink")),
-        "incomplete_platforms": set(),
-        "platform_protocol": "wilink",
-        # As scheduled by a learned capability.
-        "pending_refresh": set(king_smith.CONTROL_PLATFORMS),
-        "refresh_task": None,
+        "options": {},
+        "protocol": "wilink",
     }
     return hass, entry, data, entries
 
@@ -141,7 +141,7 @@ def test_refresh_waits_for_setup_to_finish(monkeypatch):
         await real_sleep(0)
 
     monkeypatch.setattr(king_smith.asyncio, "sleep", fast_sleep)
-    asyncio.run(king_smith._async_refresh_platforms(hass, entry, data))
+    asyncio.run(king_smith._async_refresh_platforms(hass, entry, data, CONTROLS))
     assert entries.calls == ["unload", "setup"]
 
 
@@ -152,7 +152,7 @@ def test_refresh_waits_for_setup_to_finish(monkeypatch):
 ])
 def test_refresh_skips_an_entry_that_is_going_away(state, shutting_down):
     hass, entry, data, entries = refresh_env(state, shutting_down=shutting_down)
-    asyncio.run(king_smith._async_refresh_platforms(hass, entry, data))
+    asyncio.run(king_smith._async_refresh_platforms(hass, entry, data, CONTROLS))
     assert entries.calls == []
 
 
@@ -162,7 +162,7 @@ def test_refresh_is_serialized_with_options_reloads():
     async def scenario():
         await data["controls_lock"].acquire()
         task = asyncio.create_task(
-            king_smith._async_refresh_platforms(hass, entry, data)
+            king_smith._async_refresh_platforms(hass, entry, data, CONTROLS)
         )
         await asyncio.sleep(0)
         assert entries.calls == []  # waits for the options reload
@@ -198,7 +198,7 @@ def test_refresh_does_nothing_after_a_concurrent_unload():
         await unload_started.wait()
         entry.state = ConfigEntryState.UNLOAD_IN_PROGRESS
         refresh = asyncio.create_task(
-            king_smith._async_refresh_platforms(hass, entry, data)
+            king_smith._async_refresh_platforms(hass, entry, data, CONTROLS)
         )
         await asyncio.sleep(0)
         release.set()

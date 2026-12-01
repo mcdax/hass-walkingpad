@@ -69,6 +69,7 @@ def setup_entities(monkeypatch, protocol, options, entry_options=None):
                     "coordinator": coordinator,
                     "device": coordinator.walkingpad_device,
                     "options": dict(options),
+                    "protocol": protocol.value,
                 }
             }
         }

@@ -48,15 +48,17 @@ Requires `walkingpad-controller` 1.2.0.
 - **Belt commands now honour the remote-control option when they are
   sent**, not only when the controls are created: with the option off, start,
   speed, incline, vibration and mode changes are refused (stop and pause
-  still work), also from controls a failed reload may have left behind. A
-  reload of the controls that did not complete is retried with the next
-  options change, even if the options were switched back meanwhile.
+  still work), also from controls a failed reload may have left behind and
+  for a command that was waiting for the connection when the option went
+  off. A platform whose reload fails keeps or lacks its entities until the
+  integration is reloaded.
 - **Protocol-specific entities appear without a restart.** If the first
   connection finds another protocol than the controls and sensors were set
   up with (a new entry for a treadmill detected only by probing, e.g. the
   FTMS-speaking Sperax RM-01, or a stale stored protocol), the affected
-  platforms are reloaded once; the connection stays. A capability and a
-  protocol learned on the same connection cost one reload.
+  platforms are reloaded once; the connection stays. Until a connection
+  confirms it, the entities follow the stored protocol, also with
+  `walkingpad-controller` 1.2.0.
 - A stop or pause that waits for a connection attempt still in progress now
   says "still connecting" instead of "not reachable"; the attempt may still
   succeed.
