@@ -131,6 +131,8 @@ def _refresh_env(platform_protocol, protocol_now):
     data = hass.data[const.DOMAIN]["e1"]
     data["protocol"] = platform_protocol
     data["device"].protocol = types.SimpleNamespace(value=protocol_now)
+    # As if a connection had confirmed it.
+    data["confirmed_protocol"] = protocol_now
     updates: list[dict] = []
 
     def update_entry(entry_, **kwargs):

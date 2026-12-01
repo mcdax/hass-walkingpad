@@ -50,7 +50,11 @@ Requires `walkingpad-controller` 1.2.0.
   speed, incline, vibration and mode changes are refused (stop and pause
   still work), also from controls a failed reload may have left behind and
   for a command that was waiting for the connection when the option went
-  off. A platform whose reload fails keeps or lacks its entities until the
+  off. A command already handed to the library is not cancelled: with
+  `walkingpad-controller` 1.2.0 an FTMS start may wait for the belt to stand
+  still, and a speed change for it to spin up, before it is sent; turning the
+  option off during that wait doesn't stop it. Stop and pause always work. A
+  platform whose reload fails keeps or lacks its entities until the
   integration is reloaded.
 - **Protocol-specific entities appear without a restart.** If the first
   connection finds another protocol than the controls and sensors were set
@@ -58,7 +62,9 @@ Requires `walkingpad-controller` 1.2.0.
   FTMS-speaking Sperax RM-01, or a stale stored protocol), the affected
   platforms are reloaded once; the connection stays. Until a connection
   confirms it, the entities follow the stored protocol, also with
-  `walkingpad-controller` 1.2.0.
+  `walkingpad-controller` 1.2.0. Only a successful connection counts: an
+  options change while the library is still trying another protocol no
+  longer sets the entities up for that protocol.
 - A stop or pause that waits for a connection attempt still in progress now
   says "still connecting" instead of "not reachable"; the attempt may still
   succeed.

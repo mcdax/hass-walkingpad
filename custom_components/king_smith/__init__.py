@@ -55,7 +55,11 @@ class WalkingPadIntegrationData(TypedDict):
     # not from entry.options or the device, so their entities match these
     # values even if the live ones change while a reload is running.
     options: dict
-    protocol: str  # ProtocolType value, see _setup_protocol
+    protocol: str  # ProtocolType value, see _startup_protocol
+    # The protocol the platforms should have: the startup one until a
+    # connection succeeds, then that connection's. Never the library's live
+    # value, which may be a protocol it is only probing.
+    confirmed_protocol: str
     # Serializes platform reloads (options, capability, protocol) and the
     # unload.
     controls_lock: asyncio.Lock
@@ -140,7 +144,7 @@ async def _async_reload_platforms(
     every belt command, whatever controls exist.
     """
     previous = integration_data["options"], integration_data["protocol"]
-    protocol = _setup_protocol(entry, integration_data["device"])
+    protocol = integration_data["confirmed_protocol"]
     if _protocol_changes_entities(integration_data["protocol"], protocol):
         platforms = platforms | PROTOCOL_PLATFORMS
     # Before the first await: a protocol learned meanwhile is compared with
@@ -195,11 +199,11 @@ async def _async_refresh_platforms(
             await _async_reload_platforms(hass, entry, integration_data, platforms)
 
 
-def _setup_protocol(entry: ConfigEntry, device: WalkingPad) -> str:
-    """Return the protocol (ProtocolType value) to set the platforms up with.
+def _startup_protocol(entry: ConfigEntry, device: WalkingPad) -> str:
+    """Return the protocol (ProtocolType value) to set the platforms up with first.
 
-    The device's; while it has none (before the first connection of a
-    device without a telling name, or during a probe), the stored one.
+    Call before the first connection: the device's (from its name, or the
+    stored one handed to the library); if it has none, the stored one.
     """
     protocol = getattr(device.protocol, "value", None)
     if protocol and protocol != "unknown":
@@ -278,16 +282,18 @@ def _async_handle_protocol_learned(
     integration_data: WalkingPadIntegrationData,
     protocol: str,
 ) -> None:
-    """Remember the protocol a connection used; add or drop its entities.
+    """Remember the protocol a successful connection used; fix the entities.
 
-    The platforms were set up with the protocol known then (see
-    _setup_protocol): UNKNOWN for a new entry without a telling name, or a
-    stale stored one. If the connection used one with other entities (e.g.
-    the first probe of an FTMS device without a KingSmith name), reload the
-    platforms it affects; the connection stays.
+    Called for every successful connection. The platforms may have been set
+    up with another protocol: UNKNOWN for a new entry without a telling
+    name, a stale stored one, or an earlier connection's. If the confirmed
+    protocol has other entities (e.g. the first probe of an FTMS device
+    without a KingSmith name), reload the platforms it affects; the
+    connection stays.
     """
     if integration_data["coordinator"].shutting_down:
         return
+    integration_data["confirmed_protocol"] = protocol
     _async_store_protocol(hass, entry, protocol)
     if _protocol_changes_entities(integration_data["protocol"], protocol):
         _LOGGER.info(
@@ -335,11 +341,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _apply_idle_disconnect(coordinator, entry)
     _apply_remote_control_option(walkingpad_device, entry)
 
+    startup_protocol = _startup_protocol(entry, walkingpad_device)
     integration_data: WalkingPadIntegrationData = {
         "device": walkingpad_device,
         "coordinator": coordinator,
         "options": dict(entry.options),
-        "protocol": _setup_protocol(entry, walkingpad_device),
+        "protocol": startup_protocol,
+        "confirmed_protocol": startup_protocol,
         "controls_lock": asyncio.Lock(),
     }
     hass.data[DOMAIN][entry.entry_id] = integration_data

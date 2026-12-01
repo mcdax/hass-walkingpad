@@ -126,6 +126,7 @@ def refresh_env(state, *, shutting_down=False):
         "device": types.SimpleNamespace(protocol=types.SimpleNamespace(value="wilink")),
         "options": {},
         "protocol": "wilink",
+        "confirmed_protocol": "wilink",
     }
     return hass, entry, data, entries
 

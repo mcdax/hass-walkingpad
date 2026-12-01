@@ -54,6 +54,7 @@ def _hass_and_entry(options, stored_options):
                 ),
                 "device": FakeDevice(),
                 "protocol": "wilink",
+                "confirmed_protocol": "wilink",
             }
         }},
     )

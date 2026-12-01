@@ -116,8 +116,6 @@ class WalkingPad:
             ble_device=ble_device, name=ble_name or name
         )
         self._apply_known_protocol(protocol)
-        # Protocol last reported to the protocol callbacks this session.
-        self._reported_protocol: str | None = None
         # An unsupported device is reported as an error once, not on every
         # reconnect attempt.
         self._unknown_protocol_reported = False
@@ -254,18 +252,17 @@ class WalkingPad:
     def register_protocol_callback(self, callback: Callable[[str], None]) -> None:
         """Register a callback fired with the protocol of a connection.
 
-        It receives the ProtocolType value (e.g. ``"wilink"``) on the first
-        connection of this session and whenever it changes; the caller
-        decides what to store or reload.
+        It receives the ProtocolType value (e.g. ``"wilink"``) after every
+        successful connection, never for a protocol the library is still
+        probing; the caller decides what to store or reload.
         """
         self._protocol_callbacks.append(callback)
 
     def _learn_protocol(self) -> None:
-        """Report the protocol of the connection, unless already reported."""
+        """Report the protocol of the connection that just succeeded."""
         protocol = getattr(self._controller.protocol, "value", None)
-        if not protocol or protocol == "unknown" or protocol == self._reported_protocol:
+        if not protocol or protocol == "unknown":
             return
-        self._reported_protocol = protocol
         for callback in self._protocol_callbacks:
             try:
                 callback(protocol)
@@ -661,6 +658,11 @@ class WalkingPad:
                     raise HomeAssistantError("Dropped: stop or pause was requested")
                 return
             # Again: the option may have gone off while waiting for the link.
+            # This is the last check. A command already handed to the library
+            # is not cancelled: walkingpad-controller 1.2.0's FTMS start()
+            # may wait for the belt to stand still and set_speed() for it to
+            # spin up before writing, and the write still happens if the
+            # option goes off meanwhile. Stop and pause always work.
             self._check_remote_control(belt_control)
             result = await command()
         except BleakError as err:
