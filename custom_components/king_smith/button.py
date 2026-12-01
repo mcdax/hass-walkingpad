@@ -42,7 +42,7 @@ async def async_setup_entry(
 
     if (
         coordinator.walkingpad_device.supports_remote_control
-        and entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False)
+        and entry_data["options"].get(CONF_REMOTE_CONTROL_ENABLED, False)
     ):
         async_add_entities([WalkingPadStopSessionButton(coordinator)])
         return

@@ -164,7 +164,7 @@ Newer KingSmith treadmills (BLE names such as `KS-HD-*`, `KS-AP-*`, `KS-MC21-*`)
 
 The Sperax P3 Max uses a vendor-specific protocol over BLE service `0xFFF0` rather than FTMS. It is detected from the BLE name `SPERAX_P3MAX`. In addition to the usual sensors, Sperax devices expose incline (0–10) and vibration (0–4) controls and sensors.
 
-Protocol detection is name-based first (with the prefixes above), and falls back to probing the device's BLE services when the name is not conclusive. That fallback is why a device such as the Sperax RM-01, whose name starts with `SPERAX_` but which speaks FTMS, is still handled as FTMS.
+Protocol detection is name-based first (with the prefixes above), and falls back to probing the device's BLE services when the name is not conclusive. That fallback is why a device such as the Sperax RM-01, whose name starts with `SPERAX_` but which speaks FTMS, is still handled as FTMS. The detected protocol is remembered, so after a restart the treadmill is connected right away instead of being probed first; if it no longer matches the device, it is detected again.
 
 **Verified devices:**
 
