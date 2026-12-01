@@ -15,7 +15,7 @@ Requires `walkingpad-controller` 1.2.0.
 - **Early A1 (WPA1F, 2019): telemetry only.** The library recognizes it by its
   GATT layout and only reads its status. Belt, speed, stop and sound controls
   are not offered for it, even with remote control enabled. Discovered under
-  the name `Walkingpad`. Thanks to @toper777.
+  the name `Walkingpad`, tested on a physical WPA1F. Thanks to @toper777.
 
 ### Changed
 
