@@ -18,6 +18,9 @@ CONF_NAME: Final = "name"
 CONF_BLE_NAME: Final = "ble_name"
 # Learned on connecting: the device only sends telemetry (early A1, WPA1F).
 CONF_TELEMETRY_ONLY: Final = "telemetry_only"
+# Protocol of the last successful connection (ProtocolType value); spares
+# devices without a telling name (WiLink) the probe connection on startup.
+CONF_PROTOCOL: Final = "protocol"
 CONF_PREFERRED_MODE: Final = "preferred_mode"
 # Minutes without belt movement after which the link is released even with
 # Stay connected on; 0 = never.

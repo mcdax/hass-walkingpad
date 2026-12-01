@@ -20,6 +20,33 @@ Requires `walkingpad-controller` 1.2.0.
 ### Changed
 
 - The `walkingpad-controller` requirement now has an upper bound (`<2`).
+- **No extra probe connection after a restart.** The protocol of the last
+  successful connection is stored in the config entry and handed to the
+  library, so a WiLink treadmill (whose name doesn't tell the protocol) is
+  connected once instead of probed first. The name still wins, and if the
+  stored protocol doesn't match the device any more it is detected again and
+  updated. Devices that were only detected by probing (e.g. the FTMS-speaking
+  Sperax RM-01) also get their protocol-specific sensors right after the next
+  restart. Needs a `walkingpad-controller` release after 1.2.0; with 1.2.0 the
+  device is probed as before.
+- WiLink treadmills are connected through bleak-retry-connector like FTMS and
+  Sperax ones (retries with backoff, connection-slot handling) instead of one
+  bare 10-second connect attempt, which recent Home Assistant versions also
+  warn about. (Library change, same release.)
+
+### Fixed
+
+- **A treadmill that isn't reachable yet after a restart is no longer logged
+  as an error with a traceback** ("Unable to connect to WalkingPad"). It is a
+  warning with the Bluetooth reason, like any other failed connection
+  attempt. A reachable device that speaks no supported protocol is still
+  logged as an error, once, without a traceback. (Needs a
+  `walkingpad-controller` release after 1.2.0.)
+- Connection timeouts are logged with their type instead of an empty message
+  ("Unable to connect to WalkingPad: TimeoutError").
+- **Remote control enabled and quickly disabled again** could leave the
+  controls visible although the saved option was off (and vice versa). The
+  controls now always end up matching the latest options.
 
 ## [1.2.1] - 2026-11-24
 

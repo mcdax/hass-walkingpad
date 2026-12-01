@@ -18,6 +18,7 @@ from .const import (
     CONF_IDLE_DISCONNECT_MINUTES,
     CONF_MAC,
     CONF_NAME,
+    CONF_PROTOCOL,
     CONF_TELEMETRY_ONLY,
     DEFAULT_IDLE_DISCONNECT_MINUTES,
     DOMAIN,
@@ -39,7 +40,9 @@ class WalkingPadIntegrationData(TypedDict):
 
     device: WalkingPad
     coordinator: WalkingPadCoordinator
-    # Options the control platforms were last set up with.
+    # Options the control platforms were last set up with. The platforms
+    # read their options from here, not from entry.options, so this is
+    # exactly what the current control entities reflect.
     options: dict
     # Serializes reloads of the control platforms (options, capability).
     controls_lock: asyncio.Lock
@@ -66,22 +69,34 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     )
     if integration_data is None:
         return
-    # The listener also fires for entry.data updates (the learned BLE
-    # name); reloading the controls then would interrupt a running walk.
-    options = dict(entry.options)
-    if options == integration_data["options"]:
-        return
-    _apply_idle_disconnect(integration_data["coordinator"], entry)
-    if _control_options(options) == _control_options(integration_data["options"]):
-        integration_data["options"] = options
-        return
+    if dict(entry.options) != integration_data["options"]:
+        # Takes the latest entry.options, whatever the cache says.
+        _apply_idle_disconnect(integration_data["coordinator"], entry)
+    # Compare under the lock, with the options read there: a reload still in
+    # progress (an earlier change, or a capability refresh) may set up other
+    # options than the cache held before it. Every change fires this
+    # listener, and the lock runs them in order, so the last one leaves the
+    # controls matching the latest options.
     async with integration_data["controls_lock"]:
+        options = dict(entry.options)
+        previous = integration_data["options"]
+        # The listener also fires for entry.data updates (learned BLE name,
+        # capability, protocol); reloading the controls then would interrupt
+        # a running walk.
+        if _control_options(options) == _control_options(previous):
+            integration_data["options"] = options
+            return
         if not _controls_reloadable(entry, integration_data):
             return
-        if not await _async_reload_control_platforms(hass, entry):
-            return
-    # Only now: after a failed unload the next options update retries.
-    integration_data["options"] = options
+        # The platforms set up from this snapshot.
+        integration_data["options"] = options
+        reloaded = False
+        try:
+            reloaded = await _async_reload_control_platforms(hass, entry)
+        finally:
+            if not reloaded:
+                # The old controls (partly) remain; the next update retries.
+                integration_data["options"] = previous
 
 
 def _controls_reloadable(
@@ -169,6 +184,20 @@ def _async_store_ble_name(
         )
 
 
+@callback
+def _async_store_protocol(
+    hass: HomeAssistant, entry: ConfigEntry, protocol: str
+) -> None:
+    """Remember the protocol, so the next startup needs no probe connection.
+
+    Only entry.data changes; the update listener reloads nothing for it.
+    """
+    if entry.data.get(CONF_PROTOCOL) != protocol:
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_PROTOCOL: protocol}
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up walkingpad from a config entry."""
 
@@ -197,6 +226,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ble_device,
         entry.data.get(CONF_BLE_NAME),
         telemetry_only=entry.data.get(CONF_TELEMETRY_ONLY, False),
+        protocol=entry.data.get(CONF_PROTOCOL),
     )
     coordinator = WalkingPadCoordinator(hass, walkingpad_device, entry.entry_id)
     _apply_idle_disconnect(coordinator, entry)
@@ -259,6 +289,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     walkingpad_device.register_capability_callback(_async_remote_control_learned)
+
+    @callback
+    def _async_protocol_learned(protocol: str) -> None:
+        if not coordinator.shutting_down:
+            _async_store_protocol(hass, entry, protocol)
+
+    walkingpad_device.register_protocol_callback(_async_protocol_learned)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 

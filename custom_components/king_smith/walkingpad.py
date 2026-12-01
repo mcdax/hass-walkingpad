@@ -20,6 +20,7 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from homeassistant.exceptions import HomeAssistantError
 
+import walkingpad_controller
 import walkingpad_controller.controller as _wpc_controller
 from walkingpad_controller import (
     BeltState,
@@ -40,6 +41,13 @@ _wpc_controller.MAX_CONNECT_RETRIES = 1
 
 _LOGGER = logging.getLogger(__name__)
 
+# Reachable device without a supported protocol (walkingpad-controller after
+# 1.2.0). Older versions raise a plain RuntimeError for it, which stays in
+# the safety net below; an empty tuple catches nothing.
+_UNKNOWN_PROTOCOL_ERRORS: type[Exception] | tuple[()] = getattr(
+    walkingpad_controller, "UnknownProtocolError", ()
+)
+
 # When stay_connected is OFF, disconnect this many seconds after the most
 # recent action. Bursts of actions (e.g. start_belt immediately followed by
 # set_speed) reset the timer so the BLE link is held for the whole burst,
@@ -52,6 +60,11 @@ CONNECT_WAIT_SECONDS = 45.0
 
 # Pause between switching mode and starting the belt in start_belt_in_mode().
 MODE_SWITCH_SETTLE_SECONDS = 1.5
+
+
+def _describe(err: BaseException) -> str:
+    """Return the error message, or its type if it has none (e.g. a timeout)."""
+    return str(err) or type(err).__name__
 
 
 @unique
@@ -76,21 +89,29 @@ class WalkingPad:
         ble_device: BLEDevice,
         ble_name: str | None = None,
         telemetry_only: bool = False,
+        protocol: str | None = None,
     ) -> None:
         """Create a WalkingPad object.
 
         ``name`` is the user-chosen display name. ``ble_name`` is the name
         the treadmill advertises; the controller falls back to it for
         protocol detection when the BLEDevice arrives without a name.
-        ``telemetry_only`` is what an earlier connection learned about the
-        device; it applies until this session's first connection.
+        ``telemetry_only`` and ``protocol`` (a ProtocolType value) are what
+        an earlier connection learned about the device; the capability
+        applies until this session's first connection, the protocol spares
+        the library its probe connection.
         """
         self._name = name
         self._telemetry_only = telemetry_only
         self._capability_callbacks: list[Callable[[bool], None]] = []
+        self._protocol_callbacks: list[Callable[[str], None]] = []
         self._controller = WalkingPadController(
             ble_device=ble_device, name=ble_name or name
         )
+        self._known_protocol = self._apply_known_protocol(protocol)
+        # An unsupported device is reported as an error once, not on every
+        # reconnect attempt.
+        self._unknown_protocol_reported = False
         self._callbacks: list[Callable[[WalkingPadStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
         self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
@@ -205,6 +226,42 @@ class WalkingPad:
         It receives the new ``supports_remote_control`` value.
         """
         self._capability_callbacks.append(callback)
+
+    def _apply_known_protocol(self, protocol: str | None) -> str | None:
+        """Hand a stored protocol to the library; return the one in use.
+
+        walkingpad-controller 1.2.0 has no ``set_known_protocol`` and probes
+        as before. A value the library doesn't know is dropped (and replaced
+        after the next connection).
+        """
+        set_known_protocol = getattr(self._controller, "set_known_protocol", None)
+        if not protocol or set_known_protocol is None:
+            return protocol
+        try:
+            set_known_protocol(protocol)
+        except ValueError:
+            _LOGGER.debug("Ignoring unknown stored protocol %r", protocol)
+            return None
+        return protocol
+
+    def register_protocol_callback(self, callback: Callable[[str], None]) -> None:
+        """Register a callback fired when a connection used another protocol.
+
+        It receives the ProtocolType value (e.g. ``"wilink"``) to store.
+        """
+        self._protocol_callbacks.append(callback)
+
+    def _learn_protocol(self) -> None:
+        """Report the protocol of the connection if it differs from the stored one."""
+        protocol = getattr(self._controller.protocol, "value", None)
+        if not protocol or protocol == "unknown" or protocol == self._known_protocol:
+            return
+        self._known_protocol = protocol
+        for callback in self._protocol_callbacks:
+            try:
+                callback(protocol)
+            except Exception:
+                _LOGGER.exception("Error in protocol callback")
 
     def _learn_capability(self) -> None:
         """Take over what the library learned on connecting; notify on change."""
@@ -410,13 +467,25 @@ class WalkingPad:
                 self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
                 return
             self._connection_status = WalkingPadConnectionStatus.CONNECTED
+            self._unknown_protocol_reported = False
             self._learn_capability()
+            self._learn_protocol()
             _LOGGER.info(
                 "Connected to WalkingPad via %s protocol",
                 self._controller.protocol.value,
             )
         except (BleakError, TimeoutError) as err:
-            _LOGGER.warning("Unable to connect to WalkingPad: %s", err)
+            _LOGGER.warning("Unable to connect to WalkingPad: %s", _describe(err))
+            self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
+        except _UNKNOWN_PROTOCOL_ERRORS as err:
+            # The device answered but speaks nothing we support; retrying
+            # won't change that, so don't repeat the error every attempt.
+            _LOGGER.log(
+                logging.DEBUG if self._unknown_protocol_reported else logging.ERROR,
+                "Unable to connect to WalkingPad: %s",
+                err,
+            )
+            self._unknown_protocol_reported = True
             self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
         except Exception:
             _LOGGER.exception("Unable to connect to WalkingPad")

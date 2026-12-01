@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import types
 
+import pytest
+
 from homeassistant.config_entries import ConfigEntryState
 
 import king_smith
@@ -150,3 +152,107 @@ def test_options_update_queued_behind_an_unload_reloads_nothing():
 
     asyncio.run(scenario())
     assert entries.unloaded == [] and entries.set_up == []
+
+
+# --- Options listener race (enable, then quickly disable remote control) ------
+
+
+def _blocking_reload(hass, entries):
+    """Make the setup step of a reload wait; record the options it set up with.
+
+    Platforms read the options from the integration's record (see
+    async_update_options); the recorded value is what the entities show.
+    """
+    data = hass.data[const.DOMAIN]["e1"]
+    state = types.SimpleNamespace(seen=[], entered=asyncio.Event(), release=asyncio.Event())
+
+    async def setup(entry, platforms):
+        state.seen.append(data["options"].get("remote_control_enabled", False))
+        entries.set_up.append(list(platforms))
+        state.entered.set()
+        await state.release.wait()
+
+    entries.async_forward_entry_setups = setup
+    return state
+
+
+def test_quick_enable_then_disable_ends_with_the_controls_hidden():
+    # Remote control enabled (listener A starts reloading), then disabled
+    # again while A's reload is still setting the platforms up (listener B).
+    hass, entry, entries = _hass_and_entry(
+        {"remote_control_enabled": True}, {"remote_control_enabled": False}
+    )
+    reload = _blocking_reload(hass, entries)
+
+    async def scenario():
+        first = asyncio.create_task(king_smith.async_update_options(hass, entry))
+        await reload.entered.wait()
+        reload.entered.clear()
+        entry.options = {"remote_control_enabled": False}
+        second = asyncio.create_task(king_smith.async_update_options(hass, entry))
+        for _ in range(5):
+            await asyncio.sleep(0)
+        reload.release.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(scenario())
+    # The last setup matches the saved option: no controls.
+    assert reload.seen == [True, False]
+    assert hass.data[const.DOMAIN]["e1"]["options"] == {"remote_control_enabled": False}
+
+
+def test_options_flipped_back_during_a_reload_need_no_second_reload():
+    # On, off, on again while the first reload runs: the platforms set up
+    # with "on", which is the final value, so nothing else reloads.
+    hass, entry, entries = _hass_and_entry(
+        {"remote_control_enabled": True}, {"remote_control_enabled": False}
+    )
+    reload = _blocking_reload(hass, entries)
+
+    async def scenario():
+        tasks = [asyncio.create_task(king_smith.async_update_options(hass, entry))]
+        await reload.entered.wait()
+        for value in (False, True):
+            entry.options = {"remote_control_enabled": value}
+            tasks.append(asyncio.create_task(king_smith.async_update_options(hass, entry)))
+            await asyncio.sleep(0)
+        reload.release.set()
+        await asyncio.gather(*tasks)
+
+    asyncio.run(scenario())
+    assert reload.seen == [True]
+    assert hass.data[const.DOMAIN]["e1"]["options"] == {"remote_control_enabled": True}
+
+
+def test_data_update_during_a_reload_does_not_skip_a_pending_change():
+    # A learned BLE name (entry.data) arrives while the options reload runs.
+    hass, entry, entries = _hass_and_entry(
+        {"remote_control_enabled": True}, {"remote_control_enabled": False}
+    )
+    reload = _blocking_reload(hass, entries)
+
+    async def scenario():
+        first = asyncio.create_task(king_smith.async_update_options(hass, entry))
+        await reload.entered.wait()
+        entry.data = {**entry.data, "ble_name": "KS-HD-Z1D"}
+        second = asyncio.create_task(king_smith.async_update_options(hass, entry))
+        await asyncio.sleep(0)
+        reload.release.set()
+        await asyncio.gather(first, second)
+
+    asyncio.run(scenario())
+    assert reload.seen == [True]
+
+
+def test_failed_reload_keeps_the_old_record():
+    hass, entry, entries = _hass_and_entry(
+        {"remote_control_enabled": True}, {"remote_control_enabled": False}
+    )
+
+    async def boom(entry_, platforms):
+        raise RuntimeError("setup failed")
+
+    entries.async_forward_entry_setups = boom
+    with pytest.raises(RuntimeError):
+        asyncio.run(king_smith.async_update_options(hass, entry))
+    assert hass.data[const.DOMAIN]["e1"]["options"] == {"remote_control_enabled": False}
