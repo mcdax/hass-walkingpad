@@ -27,6 +27,17 @@ class FakeConfigEntries:
         self.set_up.append(list(platforms))
 
 
+class FakeDevice:
+    """Records the remote-control option handed to the device."""
+
+    def __init__(self):
+        self.remote_control_enabled: list[bool] = []
+        self.protocol = types.SimpleNamespace(value="wilink")
+
+    def set_remote_control_enabled(self, enabled):
+        self.remote_control_enabled.append(enabled)
+
+
 def _hass_and_entry(options, stored_options):
     entries = FakeConfigEntries()
     entry = types.SimpleNamespace(
@@ -42,6 +53,11 @@ def _hass_and_entry(options, stored_options):
                     set_idle_disconnect_minutes=lambda minutes: None,
                     shutting_down=False,
                 ),
+                "device": FakeDevice(),
+                "incomplete_platforms": set(),
+                "platform_protocol": "wilink",
+                "pending_refresh": set(),
+                "refresh_task": None,
             }
         }},
     )

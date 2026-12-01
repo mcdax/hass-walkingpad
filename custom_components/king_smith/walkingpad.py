@@ -55,7 +55,10 @@ _UNKNOWN_PROTOCOL_ERRORS: type[Exception] | tuple[()] = getattr(
 IDLE_DISCONNECT_TIMEOUT_SECONDS = 5.0
 
 # How long a command waits for a connect that is already in flight (e.g. the
-# reconnect loop) before trying itself. Covers the library's connect retries.
+# reconnect loop). It covers a typical connect, not the worst case: one
+# bleak-retry-connector connect (used by the library for every protocol) may
+# take 4 attempts of up to 20 s plus backoff. A stop or pause still waiting
+# then fails with "still connecting" rather than "not reachable".
 CONNECT_WAIT_SECONDS = 45.0
 
 # Pause between switching mode and starting the belt in start_belt_in_mode().
@@ -82,6 +85,10 @@ class WalkingPad:
     Adds HA-specific features (stay_connected, connection status enum,
     WalkingPadStatus mapping) on top of the library's unified controller.
     """
+
+    # The user's remote-control option: while off, commands that start or
+    # move the belt are refused (see set_remote_control_enabled).
+    _remote_control_enabled: bool = True
 
     def __init__(
         self,
@@ -437,6 +444,17 @@ class WalkingPad:
 
     # --- Connection ---
 
+    def set_remote_control_enabled(self, enabled: bool) -> None:
+        """Follow the remote-control option.
+
+        While off, starting the belt, changing its speed, incline, vibration
+        or mode (other than standby) raises HomeAssistantError, also for a
+        command already queued. Normally the control entities are gone then;
+        this covers ones a failed or still running reload left behind. Halts
+        (stop, pause, standby) stay allowed.
+        """
+        self._remote_control_enabled = enabled
+
     def close(self) -> None:
         """Refuse new connects and commands (entry unload)."""
         self._closed = True
@@ -538,11 +556,15 @@ class WalkingPad:
         *,
         required: bool = False,
         halt_generation: int | None = None,
+        belt_control: bool = False,
     ) -> None:
         """Run one library command under the BLE lock; see `_run_command_unlocked`."""
         async with self._ble_lock:
             await self._run_command_unlocked(
-                command, required=required, halt_generation=halt_generation
+                command,
+                required=required,
+                halt_generation=halt_generation,
+                belt_control=belt_control,
             )
 
     async def _run_halt(self, command: Callable[[], Awaitable[object]]) -> None:
@@ -582,6 +604,7 @@ class WalkingPad:
         *,
         required: bool = False,
         halt_generation: int | None = None,
+        belt_control: bool = False,
     ) -> None:
         """Connect if needed, run ``command()``, then schedule the idle disconnect.
 
@@ -592,12 +615,17 @@ class WalkingPad:
         failed raises HomeAssistantError, so the user sees it.
 
         With ``halt_generation``, the command is dropped if a stop/pause was
-        requested since that generation.
+        requested since that generation. A ``belt_control`` command raises
+        HomeAssistantError while the remote-control option is off.
         """
         if self._closed:
             if required:
                 raise HomeAssistantError("WalkingPad integration is unloading")
             return
+        if belt_control and not self._remote_control_enabled:
+            raise HomeAssistantError(
+                "Remote control is turned off in the WalkingPad integration options"
+            )
         self._last_command_at = time.monotonic()
         if self._connection_status == WalkingPadConnectionStatus.CONNECTING:
             try:
@@ -609,6 +637,14 @@ class WalkingPad:
             await self.connect()
         if not self.connected or self._closed:
             if required:
+                if (
+                    self._connection_status == WalkingPadConnectionStatus.CONNECTING
+                    and not self._closed
+                ):
+                    # The connect may still succeed; don't claim otherwise.
+                    raise HomeAssistantError(
+                        "WalkingPad is still connecting; try again in a moment"
+                    )
                 raise HomeAssistantError("WalkingPad is not reachable")
             return
 
@@ -640,7 +676,9 @@ class WalkingPad:
     async def _start_belt_unlocked(self, halt_generation: int) -> None:
         """Start the belt (caller must hold _ble_lock)."""
         await self._run_command_unlocked(
-            lambda: self._controller.start(), halt_generation=halt_generation
+            lambda: self._controller.start(),
+            halt_generation=halt_generation,
+            belt_control=True,
         )
 
     async def stop_belt(self) -> None:
@@ -667,6 +705,7 @@ class WalkingPad:
         await self._run_command(
             lambda: self._controller.set_speed(speed),
             halt_generation=self._halt_generation,
+            belt_control=True,
         )
 
     async def set_vibration(self, level: int) -> None:
@@ -676,7 +715,9 @@ class WalkingPad:
         vibration motor are mutually exclusive — turning vibration on stops
         the belt.
         """
-        await self._run_command(lambda: self._controller.set_vibration(level))
+        await self._run_command(
+            lambda: self._controller.set_vibration(level), belt_control=True
+        )
 
     async def set_incline(self, level: int) -> None:
         """Set the incline level (0 = flat .. 10 = max).
@@ -685,7 +726,9 @@ class WalkingPad:
         so the library only applies it while the belt is moving; when stopped
         it caches the target and applies it on the next start.
         """
-        await self._run_command(lambda: self._controller.set_incline(level))
+        await self._run_command(
+            lambda: self._controller.set_incline(level), belt_control=True
+        )
 
     async def set_sound(self, on: bool) -> None:
         """Turn the treadmill's buzzer on or off."""
@@ -720,10 +763,11 @@ class WalkingPad:
         # so it runs within the command's error handling as before.
         await self._run_command_unlocked(
             lambda: self._controller.switch_mode(OperatingMode(mode.value)),
-            # Standby itself is a halt and must never be dropped.
+            # Standby itself is a halt and must never be dropped or refused.
             halt_generation=(
                 None if mode is WalkingPadMode.STANDBY else halt_generation
             ),
+            belt_control=mode is not WalkingPadMode.STANDBY,
         )
 
     async def start_belt_in_mode(self, mode: WalkingPadMode) -> None:

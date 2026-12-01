@@ -19,6 +19,7 @@ from .const import (
     CONF_MAC,
     CONF_NAME,
     CONF_PROTOCOL,
+    CONF_REMOTE_CONTROL_ENABLED,
     CONF_TELEMETRY_ONLY,
     DEFAULT_IDLE_DISCONNECT_MINUTES,
     DOMAIN,
@@ -33,6 +34,16 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.BUTTON,
 ]
+# Platforms whose entities depend on the options or the remote-control
+# capability.
+CONTROL_PLATFORMS: frozenset[Platform] = frozenset(
+    {Platform.SWITCH, Platform.NUMBER, Platform.BUTTON}
+)
+# Platforms whose entities depend on the protocol (FTMS / Sperax sensors,
+# Sperax incline and vibration).
+PROTOCOL_PLATFORMS: frozenset[Platform] = frozenset({Platform.SENSOR, Platform.NUMBER})
+# Protocols that add entities; any other protocol gets the common set only.
+_PROTOCOLS_WITH_EXTRA_ENTITIES = frozenset({"ftms", "sperax"})
 
 
 class WalkingPadIntegrationData(TypedDict):
@@ -44,8 +55,19 @@ class WalkingPadIntegrationData(TypedDict):
     # read their options from here, not from entry.options, so this is
     # exactly what the current control entities reflect.
     options: dict
-    # Serializes reloads of the control platforms (options, capability).
+    # Serializes reloads of platforms (options, capability, protocol).
     controls_lock: asyncio.Lock
+    # Platforms whose last reload did not complete (failed or raised): their
+    # entities may not match the options. Reloaded with the next options
+    # update even if the options look unchanged.
+    incomplete_platforms: set[Platform]
+    # Protocol (ProtocolType value) the protocol-dependent platforms were
+    # last set up with.
+    platform_protocol: str
+    # Platforms to reload once facts learned on connecting changed them, and
+    # the one task doing it (see _async_schedule_platform_refresh).
+    pending_refresh: set[Platform]
+    refresh_task: asyncio.Task[None] | None
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,6 +94,9 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if dict(entry.options) != integration_data["options"]:
         # Takes the latest entry.options, whatever the cache says.
         _apply_idle_disconnect(integration_data["coordinator"], entry)
+    # At once, not after the reload: control entities that survive a failed
+    # or still running reload must not move the belt any more.
+    _apply_remote_control_option(integration_data["device"], entry)
     # Compare under the lock, with the options read there: a reload still in
     # progress (an earlier change, or a capability refresh) may set up other
     # options than the cache held before it. Every change fires this
@@ -80,10 +105,11 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     async with integration_data["controls_lock"]:
         options = dict(entry.options)
         previous = integration_data["options"]
+        incomplete = set(integration_data["incomplete_platforms"])
         # The listener also fires for entry.data updates (learned BLE name,
         # capability, protocol); reloading the controls then would interrupt
         # a running walk.
-        if _control_options(options) == _control_options(previous):
+        if _control_options(options) == _control_options(previous) and not incomplete:
             integration_data["options"] = options
             return
         if not _controls_reloadable(entry, integration_data):
@@ -92,10 +118,14 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
         integration_data["options"] = options
         reloaded = False
         try:
-            reloaded = await _async_reload_control_platforms(hass, entry)
+            reloaded = await _async_reload_platforms(
+                hass, entry, integration_data, CONTROL_PLATFORMS | incomplete
+            )
         finally:
             if not reloaded:
-                # The old controls (partly) remain; the next update retries.
+                # The old controls (partly) remain; the next update retries
+                # (incomplete_platforms forces it even if the options are
+                # switched back meanwhile).
                 integration_data["options"] = previous
 
 
@@ -113,38 +143,98 @@ def _controls_reloadable(
     )
 
 
-async def _async_reload_control_platforms(
-    hass: HomeAssistant, entry: ConfigEntry
+async def _async_reload_platforms(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    integration_data: WalkingPadIntegrationData,
+    platforms: set[Platform] | frozenset[Platform],
 ) -> bool:
-    """Set up the platforms whose entities depend on options or capabilities again.
+    """Set up ``platforms`` again; return whether that completed.
 
-    Keeps the coordinator and its BLE connection. Call with controls_lock held.
+    Keeps the coordinator and its BLE connection. Call with controls_lock
+    held. Until it completes, the platforms count as incomplete (see
+    incomplete_platforms), also if it raises.
     """
-    reloadable_platforms = [Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
-    if not await hass.config_entries.async_unload_platforms(
-        entry, reloadable_platforms
+    protocol = _protocol_value(integration_data["device"])
+    if PROTOCOL_PLATFORMS & platforms and _protocol_changes_entities(
+        integration_data["platform_protocol"], protocol
     ):
-        _LOGGER.warning("Could not unload the control platforms; not reloading them")
+        # platform_protocol holds for all of them, so set them all up with it.
+        platforms = platforms | PROTOCOL_PLATFORMS
+    ordered = [platform for platform in PLATFORMS if platform in platforms]
+    integration_data["incomplete_platforms"].update(ordered)
+    if not await hass.config_entries.async_unload_platforms(entry, ordered):
+        _LOGGER.warning("Could not unload the %s platforms; not reloading them", ordered)
         return False
-    await hass.config_entries.async_forward_entry_setups(entry, reloadable_platforms)
+    if PROTOCOL_PLATFORMS & platforms:
+        # What the platforms set up below see.
+        integration_data["platform_protocol"] = protocol
+    await hass.config_entries.async_forward_entry_setups(entry, ordered)
+    integration_data["incomplete_platforms"].difference_update(ordered)
     return True
 
 
-async def _async_refresh_controls_for_capability(
+@callback
+def _async_schedule_platform_refresh(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    integration_data: WalkingPadIntegrationData,
+    platforms: frozenset[Platform],
+) -> None:
+    """Reload ``platforms`` soon, after facts learned on connecting changed.
+
+    One task serves all such facts (capability, protocol): learned on the
+    same connection, they cost one reload of the union of their platforms.
+    Not an entry task: unloading the platforms may cancel those. An unload
+    meanwhile is caught by the state and shutdown checks.
+    """
+    integration_data["pending_refresh"].update(platforms)
+    task = integration_data["refresh_task"]
+    if task is None or task.done():
+        integration_data["refresh_task"] = hass.async_create_task(
+            _async_refresh_platforms(hass, entry, integration_data),
+            f"king_smith refresh platforms {entry.entry_id}",
+        )
+
+
+async def _async_refresh_platforms(
     hass: HomeAssistant, entry: ConfigEntry, integration_data: WalkingPadIntegrationData
 ) -> None:
-    """Reload the control platforms once the entry has finished setting up.
+    """Reload the pending platforms once the entry has finished setting up.
 
     The first connection can complete while platforms are still being set
     up; unloading them then would fail, so wait for LOADED first. An entry
     that is unloaded meanwhile (state other than in progress) needs nothing:
-    its next setup reads the stored capability.
+    its next setup reads the stored capability and protocol. Platforms that
+    become pending while a reload runs are picked up by the next round.
     """
     while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
         await asyncio.sleep(1)
-    async with integration_data["controls_lock"]:
-        if _controls_reloadable(entry, integration_data):
-            await _async_reload_control_platforms(hass, entry)
+    while integration_data["pending_refresh"]:
+        async with integration_data["controls_lock"]:
+            platforms = set(integration_data["pending_refresh"])
+            integration_data["pending_refresh"].clear()
+            if not _controls_reloadable(entry, integration_data):
+                return
+            await _async_reload_platforms(hass, entry, integration_data, platforms)
+
+
+def _protocol_value(device: WalkingPad) -> str:
+    """Return the protocol the device currently uses, as ProtocolType value."""
+    return getattr(device.protocol, "value", None) or "unknown"
+
+
+def _protocol_changes_entities(old: str, new: str) -> bool:
+    """Whether platforms set up for protocol ``old`` lack or have extra entities for ``new``."""
+    return old != new and bool({old, new} & _PROTOCOLS_WITH_EXTRA_ENTITIES)
+
+
+@callback
+def _apply_remote_control_option(device: WalkingPad, entry: ConfigEntry) -> None:
+    """Let the device refuse belt commands while the option is off."""
+    device.set_remote_control_enabled(
+        entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False)
+    )
 
 
 @callback
@@ -198,6 +288,36 @@ def _async_store_protocol(
         )
 
 
+@callback
+def _async_handle_protocol_learned(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    integration_data: WalkingPadIntegrationData,
+    protocol: str,
+) -> None:
+    """Remember the protocol; add or drop protocol-specific entities.
+
+    The platforms were set up with the stored protocol, or UNKNOWN for a new
+    entry without a telling name. If the connection used another one (a
+    stale stored protocol, or the first probe of e.g. an FTMS device without
+    a KingSmith name) that changes the entities, reload the platforms it
+    affects, once, like for the capability; the connection stays.
+    """
+    if integration_data["coordinator"].shutting_down:
+        return
+    _async_store_protocol(hass, entry, protocol)
+    if _protocol_changes_entities(integration_data["platform_protocol"], protocol):
+        _LOGGER.info(
+            "%s: protocol is %s, not %s; updating the entities",
+            entry.title,
+            protocol,
+            integration_data["platform_protocol"],
+        )
+        _async_schedule_platform_refresh(
+            hass, entry, integration_data, PROTOCOL_PLATFORMS
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up walkingpad from a config entry."""
 
@@ -230,12 +350,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     )
     coordinator = WalkingPadCoordinator(hass, walkingpad_device, entry.entry_id)
     _apply_idle_disconnect(coordinator, entry)
+    _apply_remote_control_option(walkingpad_device, entry)
 
     integration_data: WalkingPadIntegrationData = {
         "device": walkingpad_device,
         "coordinator": coordinator,
         "options": dict(entry.options),
         "controls_lock": asyncio.Lock(),
+        "incomplete_platforms": set(),
+        "platform_protocol": _protocol_value(walkingpad_device),
+        "pending_refresh": set(),
+        "refresh_task": None,
     }
     hass.data[DOMAIN][entry.entry_id] = integration_data
 
@@ -281,19 +406,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(
             entry, data={**entry.data, CONF_TELEMETRY_ONLY: not supported}
         )
-        # Not an entry task: unloading the platforms may cancel those. An
-        # unload meanwhile is caught by the state and shutdown checks.
-        hass.async_create_task(
-            _async_refresh_controls_for_capability(hass, entry, integration_data),
-            f"king_smith refresh controls {entry.entry_id}",
+        _async_schedule_platform_refresh(
+            hass, entry, integration_data, CONTROL_PLATFORMS
         )
 
     walkingpad_device.register_capability_callback(_async_remote_control_learned)
 
     @callback
     def _async_protocol_learned(protocol: str) -> None:
-        if not coordinator.shutting_down:
-            _async_store_protocol(hass, entry, protocol)
+        _async_handle_protocol_learned(hass, entry, integration_data, protocol)
 
     walkingpad_device.register_protocol_callback(_async_protocol_learned)
 

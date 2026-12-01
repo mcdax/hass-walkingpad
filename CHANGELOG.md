@@ -25,9 +25,7 @@ Requires `walkingpad-controller` 1.2.0.
   library, so a WiLink treadmill (whose name doesn't tell the protocol) is
   connected once instead of probed first. The name still wins, and if the
   stored protocol doesn't match the device any more it is detected again and
-  updated. Devices that were only detected by probing (e.g. the FTMS-speaking
-  Sperax RM-01) also get their protocol-specific sensors right after the next
-  restart. Needs a `walkingpad-controller` release after 1.2.0; with 1.2.0 the
+  updated. Needs a `walkingpad-controller` release after 1.2.0; with 1.2.0 the
   device is probed as before.
 - WiLink treadmills are connected through bleak-retry-connector like FTMS and
   Sperax ones (retries with backoff, connection-slot handling) instead of one
@@ -47,6 +45,21 @@ Requires `walkingpad-controller` 1.2.0.
 - **Remote control enabled and quickly disabled again** could leave the
   controls visible although the saved option was off (and vice versa). The
   controls now always end up matching the latest options.
+- **Belt commands now honour the remote-control option when they are
+  sent**, not only when the controls are created: with the option off, start,
+  speed, incline, vibration and mode changes are refused (stop and pause
+  still work), also from controls a failed reload may have left behind. A
+  reload of the controls that did not complete is retried with the next
+  options change, even if the options were switched back meanwhile.
+- **Protocol-specific entities appear without a restart.** If the first
+  connection finds another protocol than the controls and sensors were set
+  up with (a new entry for a treadmill detected only by probing, e.g. the
+  FTMS-speaking Sperax RM-01, or a stale stored protocol), the affected
+  platforms are reloaded once; the connection stays. A capability and a
+  protocol learned on the same connection cost one reload.
+- A stop or pause that waits for a connection attempt still in progress now
+  says "still connecting" instead of "not reachable"; the attempt may still
+  succeed.
 
 ## [1.2.1] - 2026-11-24
 
