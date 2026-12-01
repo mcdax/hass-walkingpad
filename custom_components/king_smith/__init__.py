@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import TypedDict
 
 from homeassistant.components import bluetooth
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -17,6 +18,7 @@ from .const import (
     CONF_IDLE_DISCONNECT_MINUTES,
     CONF_MAC,
     CONF_NAME,
+    CONF_TELEMETRY_ONLY,
     DEFAULT_IDLE_DISCONNECT_MINUTES,
     DOMAIN,
 )
@@ -39,6 +41,8 @@ class WalkingPadIntegrationData(TypedDict):
     coordinator: WalkingPadCoordinator
     # Options the control platforms were last set up with.
     options: dict
+    # Serializes reloads of the control platforms (options, capability).
+    controls_lock: asyncio.Lock
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,15 +75,61 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     if _control_options(options) == _control_options(integration_data["options"]):
         integration_data["options"] = options
         return
+    async with integration_data["controls_lock"]:
+        if not _controls_reloadable(entry, integration_data):
+            return
+        if not await _async_reload_control_platforms(hass, entry):
+            return
+    # Only now: after a failed unload the next options update retries.
+    integration_data["options"] = options
+
+
+def _controls_reloadable(
+    entry: ConfigEntry, integration_data: WalkingPadIntegrationData
+) -> bool:
+    """Whether the control platforms may be reloaded now.
+
+    Check with controls_lock held: async_unload_entry holds it while
+    unloading, and afterwards the entry is no longer LOADED.
+    """
+    return (
+        entry.state is ConfigEntryState.LOADED
+        and not integration_data["coordinator"].shutting_down
+    )
+
+
+async def _async_reload_control_platforms(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> bool:
+    """Set up the platforms whose entities depend on options or capabilities again.
+
+    Keeps the coordinator and its BLE connection. Call with controls_lock held.
+    """
     reloadable_platforms = [Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
     if not await hass.config_entries.async_unload_platforms(
         entry, reloadable_platforms
     ):
         _LOGGER.warning("Could not unload the control platforms; not reloading them")
-        return
+        return False
     await hass.config_entries.async_forward_entry_setups(entry, reloadable_platforms)
-    # Only now: after a failed unload the next options update retries.
-    integration_data["options"] = options
+    return True
+
+
+async def _async_refresh_controls_for_capability(
+    hass: HomeAssistant, entry: ConfigEntry, integration_data: WalkingPadIntegrationData
+) -> None:
+    """Reload the control platforms once the entry has finished setting up.
+
+    The first connection can complete while platforms are still being set
+    up; unloading them then would fail, so wait for LOADED first. An entry
+    that is unloaded meanwhile (state other than in progress) needs nothing:
+    its next setup reads the stored capability.
+    """
+    while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
+        await asyncio.sleep(1)
+    async with integration_data["controls_lock"]:
+        if _controls_reloadable(entry, integration_data):
+            await _async_reload_control_platforms(hass, entry)
 
 
 @callback
@@ -142,7 +192,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     name = entry.data.get(CONF_NAME) or DOMAIN
     _async_migrate_entity_ids(hass, entry)
     _async_store_ble_name(hass, entry, _advertised_name(hass, address))
-    walkingpad_device = WalkingPad(name, ble_device, entry.data.get(CONF_BLE_NAME))
+    walkingpad_device = WalkingPad(
+        name,
+        ble_device,
+        entry.data.get(CONF_BLE_NAME),
+        telemetry_only=entry.data.get(CONF_TELEMETRY_ONLY, False),
+    )
     coordinator = WalkingPadCoordinator(hass, walkingpad_device, entry.entry_id)
     _apply_idle_disconnect(coordinator, entry)
 
@@ -150,6 +205,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "device": walkingpad_device,
         "coordinator": coordinator,
         "options": dict(entry.options),
+        "controls_lock": asyncio.Lock(),
     }
     hass.data[DOMAIN][entry.entry_id] = integration_data
 
@@ -175,6 +231,35 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
     )
 
+    @callback
+    def _async_remote_control_learned(supported: bool) -> None:
+        """Remember the capability and show or hide the controls to match.
+
+        The library knows it only after connecting (from the GATT layout),
+        so the first connection of a new entry, or of an entry set up by an
+        older version, may change which control entities exist. This
+        happens once: afterwards the stored value applies from the start.
+        Only the control platforms are reloaded; the connection stays.
+        """
+        if coordinator.shutting_down:
+            return
+        _LOGGER.info(
+            "%s: remote control %s; updating the controls",
+            entry.title,
+            "supported" if supported else "not supported (telemetry only)",
+        )
+        hass.config_entries.async_update_entry(
+            entry, data={**entry.data, CONF_TELEMETRY_ONLY: not supported}
+        )
+        # Not an entry task: unloading the platforms may cancel those. An
+        # unload meanwhile is caught by the state and shutdown checks.
+        hass.async_create_task(
+            _async_refresh_controls_for_capability(hass, entry, integration_data),
+            f"king_smith refresh controls {entry.entry_id}",
+        )
+
+    walkingpad_device.register_capability_callback(_async_remote_control_learned)
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     entry.async_on_unload(entry.add_update_listener(async_update_options))
@@ -184,7 +269,19 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
-    if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+    data: WalkingPadIntegrationData | None = hass.data.get(DOMAIN, {}).get(
+        entry.entry_id
+    )
+    if data is None:
+        unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    else:
+        # Not while a reload of the control platforms runs, which could
+        # otherwise unload the same platform twice.
+        async with data["controls_lock"]:
+            unload_ok = await hass.config_entries.async_unload_platforms(
+                entry, PLATFORMS
+            )
+    if unload_ok:
         integration_data: WalkingPadIntegrationData | None = hass.data[DOMAIN].pop(
             entry.entry_id, None
         )

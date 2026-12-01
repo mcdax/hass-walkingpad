@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import types
 
+from homeassistant.config_entries import ConfigEntryState
+
 import king_smith
 from king_smith import const, coordinator as coordinator_mod, walkingpad
 
@@ -25,14 +27,18 @@ class FakeConfigEntries:
 
 def _hass_and_entry(options, stored_options):
     entries = FakeConfigEntries()
-    entry = types.SimpleNamespace(entry_id="e1", options=options, data={"mac": "AA"})
+    entry = types.SimpleNamespace(
+        entry_id="e1", options=options, data={"mac": "AA"}, state=ConfigEntryState.LOADED
+    )
     hass = types.SimpleNamespace(
         config_entries=entries,
         data={const.DOMAIN: {
             "e1": {
                 "options": dict(stored_options),
+                "controls_lock": asyncio.Lock(),
                 "coordinator": types.SimpleNamespace(
-                    set_idle_disconnect_minutes=lambda minutes: None
+                    set_idle_disconnect_minutes=lambda minutes: None,
+                    shutting_down=False,
                 ),
             }
         }},
@@ -128,3 +134,19 @@ def test_idle_minutes_apply_without_reloading_the_controls():
     hass.data[const.DOMAIN]["e1"]["coordinator"].set_idle_disconnect_minutes = applied.append
     asyncio.run(king_smith.async_update_options(hass, entry))
     assert applied == [5] and entries.unloaded == []
+
+
+def test_options_update_queued_behind_an_unload_reloads_nothing():
+    hass, entry, entries = _hass_and_entry({"remote_control_enabled": False}, {"remote_control_enabled": True})
+    data = hass.data[const.DOMAIN]["e1"]
+
+    async def scenario():
+        async with data["controls_lock"]:  # held by async_unload_entry
+            update = asyncio.create_task(king_smith.async_update_options(hass, entry))
+            await asyncio.sleep(0)
+            entry.state = ConfigEntryState.NOT_LOADED
+            data["coordinator"].shutting_down = True
+        await update
+
+    asyncio.run(scenario())
+    assert entries.unloaded == [] and entries.set_up == []

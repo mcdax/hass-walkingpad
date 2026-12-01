@@ -8,6 +8,19 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Requires `walkingpad-controller` 1.2.0.
+
+### Added
+
+- **Early A1 (WPA1F, 2019): telemetry only.** The library recognizes it by its
+  GATT layout and only reads its status. Belt, speed, stop and sound controls
+  are not offered for it, even with remote control enabled. Discovered under
+  the name `Walkingpad`, tested on a physical WPA1F. Thanks to @toper777.
+
+### Changed
+
+- The `walkingpad-controller` requirement now has an upper bound (`<2`).
+
 ## [1.2.1] - 2026-11-24
 
 Requires `walkingpad-controller` 1.1.1.
