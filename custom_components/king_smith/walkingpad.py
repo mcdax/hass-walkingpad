@@ -20,6 +20,7 @@ from bleak.backends.device import BLEDevice
 from bleak.exc import BleakError
 from homeassistant.exceptions import HomeAssistantError
 
+import walkingpad_controller
 import walkingpad_controller.controller as _wpc_controller
 from walkingpad_controller import (
     BeltState,
@@ -40,6 +41,13 @@ _wpc_controller.MAX_CONNECT_RETRIES = 1
 
 _LOGGER = logging.getLogger(__name__)
 
+# Reachable device without a supported protocol (walkingpad-controller after
+# 1.2.0). Older versions raise a plain RuntimeError for it, which stays in
+# the safety net below; an empty tuple catches nothing.
+_UNKNOWN_PROTOCOL_ERRORS: type[Exception] | tuple[()] = getattr(
+    walkingpad_controller, "UnknownProtocolError", ()
+)
+
 # When stay_connected is OFF, disconnect this many seconds after the most
 # recent action. Bursts of actions (e.g. start_belt immediately followed by
 # set_speed) reset the timer so the BLE link is held for the whole burst,
@@ -47,11 +55,19 @@ _LOGGER = logging.getLogger(__name__)
 IDLE_DISCONNECT_TIMEOUT_SECONDS = 5.0
 
 # How long a command waits for a connect that is already in flight (e.g. the
-# reconnect loop) before trying itself. Covers the library's connect retries.
+# reconnect loop). It covers a typical connect, not the worst case: one
+# bleak-retry-connector connect (used by the library for every protocol) may
+# take 4 attempts of up to 20 s plus backoff. A stop or pause still waiting
+# then fails with "still connecting" rather than "not reachable".
 CONNECT_WAIT_SECONDS = 45.0
 
 # Pause between switching mode and starting the belt in start_belt_in_mode().
 MODE_SWITCH_SETTLE_SECONDS = 1.5
+
+
+def _describe(err: BaseException) -> str:
+    """Return the error message, or its type if it has none (e.g. a timeout)."""
+    return str(err) or type(err).__name__
 
 
 @unique
@@ -70,27 +86,39 @@ class WalkingPad:
     WalkingPadStatus mapping) on top of the library's unified controller.
     """
 
+    # The user's remote-control option: while off, commands that start or
+    # move the belt are refused (see set_remote_control_enabled).
+    _remote_control_enabled: bool = True
+
     def __init__(
         self,
         name: str,
         ble_device: BLEDevice,
         ble_name: str | None = None,
         telemetry_only: bool = False,
+        protocol: str | None = None,
     ) -> None:
         """Create a WalkingPad object.
 
         ``name`` is the user-chosen display name. ``ble_name`` is the name
         the treadmill advertises; the controller falls back to it for
         protocol detection when the BLEDevice arrives without a name.
-        ``telemetry_only`` is what an earlier connection learned about the
-        device; it applies until this session's first connection.
+        ``telemetry_only`` and ``protocol`` (a ProtocolType value) are what
+        an earlier connection learned about the device; the capability
+        applies until this session's first connection, the protocol spares
+        the library its probe connection.
         """
         self._name = name
         self._telemetry_only = telemetry_only
         self._capability_callbacks: list[Callable[[bool], None]] = []
+        self._protocol_callbacks: list[Callable[[str], None]] = []
         self._controller = WalkingPadController(
             ble_device=ble_device, name=ble_name or name
         )
+        self._apply_known_protocol(protocol)
+        # An unsupported device is reported as an error once, not on every
+        # reconnect attempt.
+        self._unknown_protocol_reported = False
         self._callbacks: list[Callable[[WalkingPadStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
         self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
@@ -205,6 +233,41 @@ class WalkingPad:
         It receives the new ``supports_remote_control`` value.
         """
         self._capability_callbacks.append(callback)
+
+    def _apply_known_protocol(self, protocol: str | None) -> None:
+        """Hand a stored protocol to the library.
+
+        walkingpad-controller 1.2.0 has no ``set_known_protocol`` and probes
+        as before. A value the library doesn't know is dropped (and replaced
+        after the next connection).
+        """
+        set_known_protocol = getattr(self._controller, "set_known_protocol", None)
+        if not protocol or set_known_protocol is None:
+            return
+        try:
+            set_known_protocol(protocol)
+        except ValueError:
+            _LOGGER.debug("Ignoring unknown stored protocol %r", protocol)
+
+    def register_protocol_callback(self, callback: Callable[[str], None]) -> None:
+        """Register a callback fired with the protocol of a connection.
+
+        It receives the ProtocolType value (e.g. ``"wilink"``) after every
+        successful connection, never for a protocol the library is still
+        probing; the caller decides what to store or reload.
+        """
+        self._protocol_callbacks.append(callback)
+
+    def _learn_protocol(self) -> None:
+        """Report the protocol of the connection that just succeeded."""
+        protocol = getattr(self._controller.protocol, "value", None)
+        if not protocol or protocol == "unknown":
+            return
+        for callback in self._protocol_callbacks:
+            try:
+                callback(protocol)
+            except Exception:
+                _LOGGER.exception("Error in protocol callback")
 
     def _learn_capability(self) -> None:
         """Take over what the library learned on connecting; notify on change."""
@@ -380,6 +443,17 @@ class WalkingPad:
 
     # --- Connection ---
 
+    def set_remote_control_enabled(self, enabled: bool) -> None:
+        """Follow the remote-control option.
+
+        While off, starting the belt, changing its speed, incline, vibration
+        or mode (other than standby) raises HomeAssistantError, also for a
+        command already queued. Normally the control entities are gone then;
+        this covers ones a failed or still running reload left behind. Halts
+        (stop, pause, standby) stay allowed.
+        """
+        self._remote_control_enabled = enabled
+
     def close(self) -> None:
         """Refuse new connects and commands (entry unload)."""
         self._closed = True
@@ -410,13 +484,25 @@ class WalkingPad:
                 self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
                 return
             self._connection_status = WalkingPadConnectionStatus.CONNECTED
+            self._unknown_protocol_reported = False
             self._learn_capability()
+            self._learn_protocol()
             _LOGGER.info(
                 "Connected to WalkingPad via %s protocol",
                 self._controller.protocol.value,
             )
         except (BleakError, TimeoutError) as err:
-            _LOGGER.warning("Unable to connect to WalkingPad: %s", err)
+            _LOGGER.warning("Unable to connect to WalkingPad: %s", _describe(err))
+            self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
+        except _UNKNOWN_PROTOCOL_ERRORS as err:
+            # The device answered but speaks nothing we support; retrying
+            # won't change that, so don't repeat the error every attempt.
+            _LOGGER.log(
+                logging.DEBUG if self._unknown_protocol_reported else logging.ERROR,
+                "Unable to connect to WalkingPad: %s",
+                err,
+            )
+            self._unknown_protocol_reported = True
             self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
         except Exception:
             _LOGGER.exception("Unable to connect to WalkingPad")
@@ -469,11 +555,15 @@ class WalkingPad:
         *,
         required: bool = False,
         halt_generation: int | None = None,
+        belt_control: bool = False,
     ) -> None:
         """Run one library command under the BLE lock; see `_run_command_unlocked`."""
         async with self._ble_lock:
             await self._run_command_unlocked(
-                command, required=required, halt_generation=halt_generation
+                command,
+                required=required,
+                halt_generation=halt_generation,
+                belt_control=belt_control,
             )
 
     async def _run_halt(self, command: Callable[[], Awaitable[object]]) -> None:
@@ -507,12 +597,20 @@ class WalkingPad:
         if result is False:
             await self._run_command(command, required=True)
 
+    def _check_remote_control(self, belt_control: bool) -> None:
+        """Refuse a ``belt_control`` command while the option is off."""
+        if belt_control and not self._remote_control_enabled:
+            raise HomeAssistantError(
+                "Remote control is turned off in the WalkingPad integration options"
+            )
+
     async def _run_command_unlocked(
         self,
         command: Callable[[], Awaitable[object]],
         *,
         required: bool = False,
         halt_generation: int | None = None,
+        belt_control: bool = False,
     ) -> None:
         """Connect if needed, run ``command()``, then schedule the idle disconnect.
 
@@ -523,12 +621,14 @@ class WalkingPad:
         failed raises HomeAssistantError, so the user sees it.
 
         With ``halt_generation``, the command is dropped if a stop/pause was
-        requested since that generation.
+        requested since that generation. A ``belt_control`` command raises
+        HomeAssistantError while the remote-control option is off.
         """
         if self._closed:
             if required:
                 raise HomeAssistantError("WalkingPad integration is unloading")
             return
+        self._check_remote_control(belt_control)
         self._last_command_at = time.monotonic()
         if self._connection_status == WalkingPadConnectionStatus.CONNECTING:
             try:
@@ -540,6 +640,14 @@ class WalkingPad:
             await self.connect()
         if not self.connected or self._closed:
             if required:
+                if (
+                    self._connection_status == WalkingPadConnectionStatus.CONNECTING
+                    and not self._closed
+                ):
+                    # The connect may still succeed; don't claim otherwise.
+                    raise HomeAssistantError(
+                        "WalkingPad is still connecting; try again in a moment"
+                    )
                 raise HomeAssistantError("WalkingPad is not reachable")
             return
 
@@ -549,6 +657,13 @@ class WalkingPad:
                 if required:
                     raise HomeAssistantError("Dropped: stop or pause was requested")
                 return
+            # Again: the option may have gone off while waiting for the link.
+            # This is the last check. A command already handed to the library
+            # is not cancelled: walkingpad-controller 1.2.0's FTMS start()
+            # may wait for the belt to stand still and set_speed() for it to
+            # spin up before writing, and the write still happens if the
+            # option goes off meanwhile. Stop and pause always work.
+            self._check_remote_control(belt_control)
             result = await command()
         except BleakError as err:
             _LOGGER.warning("Bluetooth error: %s", err)
@@ -571,7 +686,9 @@ class WalkingPad:
     async def _start_belt_unlocked(self, halt_generation: int) -> None:
         """Start the belt (caller must hold _ble_lock)."""
         await self._run_command_unlocked(
-            lambda: self._controller.start(), halt_generation=halt_generation
+            lambda: self._controller.start(),
+            halt_generation=halt_generation,
+            belt_control=True,
         )
 
     async def stop_belt(self) -> None:
@@ -598,6 +715,7 @@ class WalkingPad:
         await self._run_command(
             lambda: self._controller.set_speed(speed),
             halt_generation=self._halt_generation,
+            belt_control=True,
         )
 
     async def set_vibration(self, level: int) -> None:
@@ -607,7 +725,9 @@ class WalkingPad:
         vibration motor are mutually exclusive — turning vibration on stops
         the belt.
         """
-        await self._run_command(lambda: self._controller.set_vibration(level))
+        await self._run_command(
+            lambda: self._controller.set_vibration(level), belt_control=True
+        )
 
     async def set_incline(self, level: int) -> None:
         """Set the incline level (0 = flat .. 10 = max).
@@ -616,7 +736,9 @@ class WalkingPad:
         so the library only applies it while the belt is moving; when stopped
         it caches the target and applies it on the next start.
         """
-        await self._run_command(lambda: self._controller.set_incline(level))
+        await self._run_command(
+            lambda: self._controller.set_incline(level), belt_control=True
+        )
 
     async def set_sound(self, on: bool) -> None:
         """Turn the treadmill's buzzer on or off."""
@@ -651,10 +773,11 @@ class WalkingPad:
         # so it runs within the command's error handling as before.
         await self._run_command_unlocked(
             lambda: self._controller.switch_mode(OperatingMode(mode.value)),
-            # Standby itself is a halt and must never be dropped.
+            # Standby itself is a halt and must never be dropped or refused.
             halt_generation=(
                 None if mode is WalkingPadMode.STANDBY else halt_generation
             ),
+            belt_control=mode is not WalkingPadMode.STANDBY,
         )
 
     async def start_belt_in_mode(self, mode: WalkingPadMode) -> None:

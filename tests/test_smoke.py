@@ -53,18 +53,32 @@ class FakeRegistry:
         self.removed.append(entity_id)
 
 
-def setup_entities(monkeypatch, protocol, options):
+def setup_entities(monkeypatch, protocol, options, entry_options=None):
+    """Set up all platforms; ``entry_options`` defaults to ``options``.
+
+    ``options`` is what the integration hands the platforms (its cache),
+    ``entry_options`` what the config entry holds at that moment.
+    """
     registry = FakeRegistry()
     monkeypatch.setattr(er, "async_get", lambda hass: registry)
     coordinator = FakeCoordinator(protocol)
     hass = types.SimpleNamespace(
         data={
             const.DOMAIN: {
-                "entry": {"coordinator": coordinator, "device": coordinator.walkingpad_device}
+                "entry": {
+                    "coordinator": coordinator,
+                    "device": coordinator.walkingpad_device,
+                    "options": dict(options),
+                    "protocol": protocol.value,
+                }
             }
         }
     )
-    entry = types.SimpleNamespace(entry_id="entry", options=options, data={"mac": MAC})
+    entry = types.SimpleNamespace(
+        entry_id="entry",
+        options=options if entry_options is None else entry_options,
+        data={"mac": MAC},
+    )
     entities = []
 
     async def run():
@@ -383,3 +397,25 @@ def test_failed_sound_change_keeps_the_state():
     with pytest.raises(HomeAssistantError):
         asyncio.run(entity.async_turn_on())
     assert written == [False] and entity.is_on is False
+
+
+CONTROL_TYPES = (
+    switch.WalkingPadBeltSwitchBase,
+    number.WalkingPadSpeedNumberEntity,
+    button.WalkingPadStopSessionButton,
+)
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_controls_follow_the_options_handed_to_the_platforms(monkeypatch, enabled):
+    # entry.options may already hold a newer value while a reload sets up the
+    # platforms; they use the snapshot the integration records, so the
+    # recorded options always describe the entities that exist.
+    entities, _ = setup_entities(
+        monkeypatch,
+        const.ProtocolType.FTMS,
+        {"remote_control_enabled": enabled, "preferred_mode": "manual"},
+        entry_options={"remote_control_enabled": not enabled, "preferred_mode": "manual"},
+    )
+    controls = [e for e in entities if isinstance(e, CONTROL_TYPES)]
+    assert len(controls) == (3 if enabled else 0)

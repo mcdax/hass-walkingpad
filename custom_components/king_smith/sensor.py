@@ -260,15 +260,18 @@ async def async_setup_entry(
 
     entry_data: WalkingPadIntegrationData = hass.data[DOMAIN][entry.entry_id]
     coordinator = entry_data["coordinator"]
-    device = entry_data["device"]
+    # The protocol these platforms are set up with (see
+    # _async_reload_platforms), not the live one, which is UNKNOWN while a
+    # reconnect probes.
+    protocol = entry_data["protocol"]
 
     # Build sensor list based on protocol type.
     # Steps are in COMMON_SENSORS (available for both WiLink and FTMS).
     sensors: list[WalkingPadSensorEntityDescription] = list(COMMON_SENSORS)
 
-    if device.protocol == ProtocolType.FTMS:
+    if protocol == ProtocolType.FTMS.value:
         sensors.extend(FTMS_SENSORS)
-    elif device.protocol == ProtocolType.SPERAX:
+    elif protocol == ProtocolType.SPERAX.value:
         sensors.extend(SPERAX_SENSORS)
 
     async_add_entities(
