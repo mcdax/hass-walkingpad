@@ -13,7 +13,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory, UnitOfLength, UnitOfSpeed, UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -253,6 +253,17 @@ SPERAX_SENSORS: tuple[WalkingPadSensorEntityDescription, ...] = (
 )
 
 
+def _protocol_sensors(
+    protocol: ProtocolType,
+) -> tuple[WalkingPadSensorEntityDescription, ...]:
+    """Return the sensor descriptions for a resolved protocol."""
+    if protocol == ProtocolType.FTMS:
+        return FTMS_SENSORS
+    if protocol == ProtocolType.SPERAX:
+        return SPERAX_SENSORS
+    return ()
+
+
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
@@ -262,18 +273,37 @@ async def async_setup_entry(
     coordinator = entry_data["coordinator"]
     device = entry_data["device"]
 
-    # Build sensor list based on protocol type.
-    # Steps are in COMMON_SENSORS (available for both WiLink and FTMS).
-    sensors: list[WalkingPadSensorEntityDescription] = list(COMMON_SENSORS)
-
-    if device.protocol == ProtocolType.FTMS:
-        sensors.extend(FTMS_SENSORS)
-    elif device.protocol == ProtocolType.SPERAX:
-        sensors.extend(SPERAX_SENSORS)
-
+    # Common telemetry is available for every supported protocol. Protocol
+    # detection may finish only after entities register their coordinator
+    # listeners and trigger the first connection, so add the specialised
+    # entities when the first status update resolves the protocol.
     async_add_entities(
-        WalkingPadSensor(coordinator, description) for description in sensors
+        WalkingPadSensor(coordinator, description) for description in COMMON_SENSORS
     )
+
+    protocol_sensors_added = False
+
+    @callback
+    def _async_add_protocol_sensors() -> None:
+        nonlocal protocol_sensors_added
+        if protocol_sensors_added:
+            return
+        descriptions = _protocol_sensors(device.protocol)
+        if not descriptions:
+            return
+        protocol_sensors_added = True
+        async_add_entities(
+            WalkingPadSensor(coordinator, description) for description in descriptions
+        )
+
+    _async_add_protocol_sensors()
+    if device.protocol != ProtocolType.UNKNOWN:
+        return
+
+    # Keep listening only while protocol detection is pending. The callback is
+    # idempotent because several updates can arrive during a connection.
+    remove_listener = coordinator.async_add_listener(_async_add_protocol_sensors)
+    entry.async_on_unload(remove_listener)
 
 
 class WalkingPadSensor(

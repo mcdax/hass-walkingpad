@@ -37,9 +37,26 @@ class FakeCoordinator:
         self.walkingpad_device = FakeDevice(protocol)
         self.connected = True
         self.data = {"belt_state": const.BeltState.STOPPED, "status_timestamp": 0}
+        self.listeners = []
 
     def async_add_listener(self, update_callback, context=None):
-        return lambda: None
+        self.listeners.append(update_callback)
+        return lambda: self.listeners.remove(update_callback)
+
+    def emit_update(self):
+        for listener in list(self.listeners):
+            listener()
+
+
+class FakeEntry:
+    def __init__(self, options):
+        self.entry_id = "entry"
+        self.options = options
+        self.data = {"mac": MAC}
+        self.unload_callbacks = []
+
+    def async_on_unload(self, callback):
+        self.unload_callbacks.append(callback)
 
 
 class FakeRegistry:
@@ -64,7 +81,7 @@ def setup_entities(monkeypatch, protocol, options):
             }
         }
     )
-    entry = types.SimpleNamespace(entry_id="entry", options=options, data={"mac": MAC})
+    entry = FakeEntry(options)
     entities = []
 
     async def run():
@@ -135,6 +152,67 @@ def test_sperax_numbers_keep_their_manufacturer(monkeypatch):
     }
     assert manufacturers["walkingpad_incline"] == "Sperax"
     assert manufacturers["walkingpad_speed"] == "KingSmith"
+
+
+def test_late_ftms_detection_adds_protocol_sensors_once(monkeypatch):
+    registry = FakeRegistry()
+    monkeypatch.setattr(er, "async_get", lambda hass: registry)
+    coordinator = FakeCoordinator(const.ProtocolType.UNKNOWN)
+    hass = types.SimpleNamespace(
+        data={
+            const.DOMAIN: {
+                "entry": {"coordinator": coordinator, "device": coordinator.walkingpad_device}
+            }
+        }
+    )
+    entry = FakeEntry({})
+    entities = []
+
+    asyncio.run(sensor.async_setup_entry(hass, entry, entities.extend))
+    common_count = len(sensor.COMMON_SENSORS)
+    assert len(entities) == common_count
+    assert len(coordinator.listeners) == 1
+
+    coordinator.walkingpad_device.protocol = const.ProtocolType.FTMS
+    coordinator.emit_update()
+    coordinator.emit_update()
+
+    keys = [entity.unique_id.rsplit("-", 1)[1] for entity in entities]
+    assert len(keys) == common_count + len(sensor.FTMS_SENSORS)
+    assert len(keys) == len(set(keys))
+    assert {description.key for description in sensor.FTMS_SENSORS} <= set(keys)
+
+
+@pytest.mark.parametrize(
+    ("protocol", "expected"),
+    [
+        (const.ProtocolType.WILINK, set()),
+        (
+            const.ProtocolType.SPERAX,
+            {description.key for description in sensor.SPERAX_SENSORS},
+        ),
+    ],
+)
+def test_protocol_sensor_sets_keep_wilink_and_sperax_behavior(monkeypatch, protocol, expected):
+    registry = FakeRegistry()
+    monkeypatch.setattr(er, "async_get", lambda hass: registry)
+    coordinator = FakeCoordinator(protocol)
+    hass = types.SimpleNamespace(
+        data={
+            const.DOMAIN: {
+                "entry": {"coordinator": coordinator, "device": coordinator.walkingpad_device}
+            }
+        }
+    )
+    entities = []
+
+    asyncio.run(sensor.async_setup_entry(hass, FakeEntry({}), entities.extend))
+
+    keys = {entity.unique_id.rsplit("-", 1)[1] for entity in entities}
+    assert {description.key for description in sensor.COMMON_SENSORS} <= keys
+    assert expected <= keys
+    assert not ({description.key for description in sensor.FTMS_SENSORS} & keys)
+    assert coordinator.listeners == []
 
 
 class FakeController:
