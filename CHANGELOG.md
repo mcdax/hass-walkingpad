@@ -8,8 +8,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Requires the next `walkingpad-controller` release after 1.2.0 (the hardware
-test pins its pre-release 1.2.1b1; the final pin follows with that release).
+## [1.2.2] - 2026-12-11
+
+Requires `walkingpad-controller` 1.2.1.
 
 ### Added
 
@@ -26,12 +27,12 @@ test pins its pre-release 1.2.1b1; the final pin follows with that release).
   library, so a WiLink treadmill (whose name doesn't tell the protocol) is
   connected once instead of probed first. The name still wins, and if the
   stored protocol doesn't match the device any more it is detected again and
-  updated. Needs a `walkingpad-controller` release after 1.2.0; with 1.2.0 the
+  updated. With `walkingpad-controller` 1.2.0 the
   device is probed as before.
 - WiLink treadmills are connected through bleak-retry-connector like FTMS and
   Sperax ones (retries with backoff, connection-slot handling) instead of one
   bare 10-second connect attempt, which recent Home Assistant versions also
-  warn about. (Library change, same release.)
+  warn about. (Library change, 1.2.1.)
 
 ### Fixed
 
@@ -39,8 +40,8 @@ test pins its pre-release 1.2.1b1; the final pin follows with that release).
   as an error with a traceback** ("Unable to connect to WalkingPad"). It is a
   warning with the Bluetooth reason, like any other failed connection
   attempt. A reachable device that speaks no supported protocol is still
-  logged as an error, once, without a traceback. (Needs a
-  `walkingpad-controller` release after 1.2.0.)
+  logged as an error, once, without a traceback. (Needs
+  `walkingpad-controller` 1.2.1.)
 - Connection timeouts are logged with their type instead of an empty message
   ("Unable to connect to WalkingPad: TimeoutError").
 - **Remote control enabled and quickly disabled again** could leave the

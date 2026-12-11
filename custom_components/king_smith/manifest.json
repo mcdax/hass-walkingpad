@@ -70,10 +70,10 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/mcdax/hass-walkingpad/issues",
   "requirements": [
-    "walkingpad-controller==1.2.1b1",
+    "walkingpad-controller>=1.2.1,<2",
     "ph4-walkingpad==1.0.2"
   ],
   "ssdp": [],
-  "version": "1.2.1",
+  "version": "1.2.2",
   "zeroconf": []
 }
