@@ -121,6 +121,7 @@ class WalkingPad:
         self._unknown_protocol_reported = False
         self._callbacks: list[Callable[[WalkingPadStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
+        self._idle_disconnect_callbacks: list[Callable[[], None]] = []
         self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
 
         # BLE operation lock — serialises all BLE operations so coordinator
@@ -226,6 +227,14 @@ class WalkingPad:
     def register_disconnect_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback fired when the BLE link drops."""
         self._disconnect_callbacks.append(callback)
+
+    def register_idle_disconnect_callback(self, callback: Callable[[], None]) -> None:
+        """Register a callback fired after the idle timer closed the link.
+
+        The library need not report a disconnect it was asked for (WiLink
+        doesn't), so the caller learns about this one here.
+        """
+        self._idle_disconnect_callbacks.append(callback)
 
     def register_capability_callback(self, callback: Callable[[bool], None]) -> None:
         """Register a callback fired when a connection changes remote control support.
@@ -423,6 +432,11 @@ class WalkingPad:
                 IDLE_DISCONNECT_TIMEOUT_SECONDS,
             )
             await self.disconnect()
+        for callback in self._idle_disconnect_callbacks:
+            try:
+                callback()
+            except Exception:
+                _LOGGER.exception("Error in idle disconnect callback")
 
     @property
     def last_command_at(self) -> float:

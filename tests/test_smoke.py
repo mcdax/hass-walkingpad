@@ -173,6 +173,7 @@ def make_pad(status, fail, trace):
     pad._controller = FakeController(trace, fail)
     pad._callbacks = []
     pad._disconnect_callbacks = []
+    pad._idle_disconnect_callbacks = []
     pad._connection_status = status
     pad._ble_lock = asyncio.Lock()
     pad._stay_connected = True
