@@ -167,14 +167,19 @@ def _async_schedule_platform_refresh(
     entry: ConfigEntry,
     integration_data: WalkingPadIntegrationData,
     platforms: frozenset[Platform],
+    *,
+    protocol_only: bool = False,
 ) -> None:
     """Reload ``platforms`` after a fact learned on connecting changed them.
 
     Not an entry task: unloading the platforms may cancel those. An unload
-    meanwhile is caught by the state and shutdown checks.
+    meanwhile is caught by the state and shutdown checks. See
+    _async_refresh_platforms for ``protocol_only``.
     """
     hass.async_create_task(
-        _async_refresh_platforms(hass, entry, integration_data, platforms),
+        _async_refresh_platforms(
+            hass, entry, integration_data, platforms, protocol_only=protocol_only
+        ),
         f"king_smith refresh platforms {entry.entry_id}",
     )
 
@@ -184,6 +189,8 @@ async def _async_refresh_platforms(
     entry: ConfigEntry,
     integration_data: WalkingPadIntegrationData,
     platforms: frozenset[Platform],
+    *,
+    protocol_only: bool = False,
 ) -> None:
     """Reload ``platforms`` once the entry has finished setting up.
 
@@ -191,10 +198,19 @@ async def _async_refresh_platforms(
     up; unloading them then would fail, so wait for LOADED first. An entry
     that is unloaded meanwhile (state other than in progress) needs nothing:
     its next setup reads the stored capability and protocol.
+
+    ``protocol_only``: the refresh is only for a learned protocol. Skip it
+    if the platforms have the entities of the confirmed protocol by now,
+    e.g. set up by a capability refresh or an earlier protocol refresh that
+    held the lock before.
     """
     while entry.state is ConfigEntryState.SETUP_IN_PROGRESS:
         await asyncio.sleep(1)
     async with integration_data["controls_lock"]:
+        if protocol_only and not _protocol_changes_entities(
+            integration_data["protocol"], integration_data["confirmed_protocol"]
+        ):
+            return
         if _controls_reloadable(entry, integration_data):
             await _async_reload_platforms(hass, entry, integration_data, platforms)
 
@@ -303,7 +319,7 @@ def _async_handle_protocol_learned(
             integration_data["protocol"],
         )
         _async_schedule_platform_refresh(
-            hass, entry, integration_data, PROTOCOL_PLATFORMS
+            hass, entry, integration_data, PROTOCOL_PLATFORMS, protocol_only=True
         )
 
 

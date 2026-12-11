@@ -241,6 +241,41 @@ def test_protocol_learned_during_a_running_refresh_is_not_lost():
     ]
 
 
+def test_capability_and_protocol_learned_together_reload_once():
+    # One connection learns both: the capability refresh already sets up the
+    # protocol platforms for the new protocol, so the protocol refresh has
+    # nothing left to do.
+    hass, entry, entries, data, updates, tasks = _refresh_env("unknown", "ftms")
+
+    async def scenario():
+        king_smith._async_schedule_platform_refresh(
+            hass, entry, data, king_smith.CONTROL_PLATFORMS
+        )
+        king_smith._async_handle_protocol_learned(hass, entry, data, "ftms")
+        await asyncio.gather(*tasks)
+
+    asyncio.run(scenario())
+    assert entries.set_up == [
+        [Platform.SENSOR, Platform.SWITCH, Platform.NUMBER, Platform.BUTTON]
+    ]
+    assert data["protocol"] == "ftms"
+
+
+def test_protocol_learned_twice_before_the_refresh_reloads_once():
+    # Two connections confirm the protocol before the first refresh ran.
+    hass, entry, entries, data, updates, tasks = _refresh_env("unknown", "ftms")
+
+    async def scenario():
+        king_smith._async_handle_protocol_learned(hass, entry, data, "ftms")
+        king_smith._async_handle_protocol_learned(hass, entry, data, "ftms")
+        await asyncio.gather(*tasks)
+
+    asyncio.run(scenario())
+    assert len(tasks) == 2
+    assert entries.unloaded == [[Platform.SENSOR, Platform.NUMBER]]
+    assert entries.set_up == [[Platform.SENSOR, Platform.NUMBER]]
+
+
 def test_protocol_refresh_waits_for_setup_and_skips_an_unloaded_entry(monkeypatch):
     hass, entry, entries, data, updates, tasks = _refresh_env("wilink", "ftms")
     entry.state = ConfigEntryState.SETUP_IN_PROGRESS
