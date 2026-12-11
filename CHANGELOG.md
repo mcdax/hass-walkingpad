@@ -8,7 +8,9 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Requires `walkingpad-controller` 1.2.0.
+## [1.2.2] - 2026-12-11
+
+Requires `walkingpad-controller` 1.2.1.
 
 ### Added
 
@@ -20,6 +22,54 @@ Requires `walkingpad-controller` 1.2.0.
 ### Changed
 
 - The `walkingpad-controller` requirement now has an upper bound (`<2`).
+- **No extra probe connection after a restart.** The protocol of the last
+  successful connection is stored in the config entry and handed to the
+  library, so a WiLink treadmill (whose name doesn't tell the protocol) is
+  connected once instead of probed first. The name still wins, and if the
+  stored protocol doesn't match the device any more it is detected again and
+  updated. With `walkingpad-controller` 1.2.0 the
+  device is probed as before.
+- WiLink treadmills are connected through bleak-retry-connector like FTMS and
+  Sperax ones (retries with backoff, connection-slot handling) instead of one
+  bare 10-second connect attempt, which recent Home Assistant versions also
+  warn about. (Library change, 1.2.1.)
+
+### Fixed
+
+- **A treadmill that isn't reachable yet after a restart is no longer logged
+  as an error with a traceback** ("Unable to connect to WalkingPad"). It is a
+  warning with the Bluetooth reason, like any other failed connection
+  attempt. A reachable device that speaks no supported protocol is still
+  logged as an error, once, without a traceback. (Needs
+  `walkingpad-controller` 1.2.1.)
+- Connection timeouts are logged with their type instead of an empty message
+  ("Unable to connect to WalkingPad: TimeoutError").
+- **Remote control enabled and quickly disabled again** could leave the
+  controls visible although the saved option was off (and vice versa). The
+  controls now always end up matching the latest options.
+- **Belt commands now honour the remote-control option when they are
+  sent**, not only when the controls are created: with the option off, start,
+  speed, incline, vibration and mode changes are refused (stop and pause
+  still work), also from controls a failed reload may have left behind and
+  for a command that was waiting for the connection when the option went
+  off. A command already handed to the library is not cancelled: with
+  `walkingpad-controller` 1.2.0 an FTMS start may wait for the belt to stand
+  still, and a speed change for it to spin up, before it is sent; turning the
+  option off during that wait doesn't stop it. Stop and pause always work. A
+  platform whose reload fails keeps or lacks its entities until the
+  integration is reloaded.
+- **Protocol-specific entities appear without a restart.** If the first
+  connection finds another protocol than the controls and sensors were set
+  up with (a new entry for a treadmill detected only by probing, e.g. the
+  FTMS-speaking Sperax RM-01, or a stale stored protocol), the affected
+  platforms are reloaded once; the connection stays. Until a connection
+  confirms it, the entities follow the stored protocol, also with
+  `walkingpad-controller` 1.2.0. Only a successful connection counts: an
+  options change while the library is still trying another protocol no
+  longer sets the entities up for that protocol.
+- A stop or pause that waits for a connection attempt still in progress now
+  says "still connecting" instead of "not reachable"; the attempt may still
+  succeed.
 
 ## [1.2.1] - 2026-11-24
 

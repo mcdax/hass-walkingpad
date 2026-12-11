@@ -81,6 +81,9 @@ class WalkingPadCoordinator(DataUpdateCoordinator[WalkingPadStatus]):
         self._shutting_down = False
         self.walkingpad_device.register_status_callback(self._async_handle_update)
         self.walkingpad_device.register_disconnect_callback(self._async_handle_disconnect)
+        self.walkingpad_device.register_idle_disconnect_callback(
+            self._async_handle_intended_disconnect
+        )
         # Idle disconnect (see _async_check_idle): the configured minutes, when
         # the belt was last seen moving, and whether the link was released.
         self._idle_disconnect_minutes: int = DEFAULT_IDLE_DISCONNECT_MINUTES
@@ -290,8 +293,26 @@ class WalkingPadCoordinator(DataUpdateCoordinator[WalkingPadStatus]):
         )
 
     async def _async_disconnect(self, *_) -> None:
-        """Disconnect the device."""
+        """Disconnect the device and show it as disconnected."""
         await self.walkingpad_device.disconnect()
+        self._async_handle_intended_disconnect()
+
+    @callback
+    def _async_handle_intended_disconnect(self) -> None:
+        """Update the entities after a disconnect we asked for.
+
+        The library reports such a disconnect through the disconnect callback
+        for FTMS and Sperax, but not for WiLink, so this doesn't rely on it.
+        Updating twice is harmless.
+
+        Stay Connected may have been switched back on while the disconnect was
+        running; the reconnect loop then saw the old link and ended. Without a
+        WiLink report nothing would restart it before the next poll, so this
+        checks once. It does nothing while Stay Connected is off, during
+        shutdown, or after an idle release.
+        """
+        self.async_update_listeners()
+        self._ensure_reconnect_running()
 
     @callback
     def async_add_listener(

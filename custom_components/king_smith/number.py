@@ -38,9 +38,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up the WalkingPad number."""
 
-    remote_control_enabled = entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False)
-    preferred_mode = entry.options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
     entry_data: WalkingPadIntegrationData = hass.data[DOMAIN][entry.entry_id]
+    # The options these controls are set up with (see async_update_options).
+    options = entry_data["options"]
+    remote_control_enabled = options.get(CONF_REMOTE_CONTROL_ENABLED, False)
+    preferred_mode = options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
     coordinator = entry_data["coordinator"]
 
     if not (
@@ -55,7 +57,8 @@ async def async_setup_entry(
 
     entities: list[NumberEntity] = [WalkingPadSpeedNumberEntity(coordinator)]
     # Incline and vibration are Sperax P3 Max (WLT6200) features only.
-    if coordinator.walkingpad_device.protocol == ProtocolType.SPERAX:
+    # The protocol these platforms are set up with (see sensor.py).
+    if entry_data["protocol"] == ProtocolType.SPERAX.value:
         entities.append(WalkingPadInclineNumberEntity(coordinator))
         entities.append(WalkingPadVibrationNumberEntity(coordinator))
 

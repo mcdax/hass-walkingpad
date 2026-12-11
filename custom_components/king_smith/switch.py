@@ -81,8 +81,10 @@ async def async_setup_entry(
         async_remove_stale_entities(hass, entry, "switch", (SOUND_KEY,))
 
     # Belt control switches are gated by remote_control_enabled
-    if supports_control and entry.options.get(CONF_REMOTE_CONTROL_ENABLED, False):
-        preferred_mode = entry.options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
+    # The options these controls are set up with (see async_update_options).
+    options = entry_data["options"]
+    if supports_control and options.get(CONF_REMOTE_CONTROL_ENABLED, False):
+        preferred_mode = options.get(CONF_PREFERRED_MODE, DEFAULT_PREFERRED_MODE)
 
         if preferred_mode == PREFERRED_MODE_MANUAL:
             entities.append(WalkingPadBeltSwitchManual(coordinator))
