@@ -8,7 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Requires `walkingpad-controller` 1.2.0.
+Requires the next `walkingpad-controller` release after 1.2.0 (the hardware
+test pins its pre-release 1.2.1b1; the final pin follows with that release).
 
 ### Added
 
