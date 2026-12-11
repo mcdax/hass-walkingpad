@@ -121,3 +121,28 @@ def test_coordinator_listens_for_idle_timer_disconnects(monkeypatch):
     )
     coord = coordinator_mod.WalkingPadCoordinator(None, Pad(), "e1")
     assert registered["idle"] == coord._async_handle_intended_disconnect
+
+
+def test_stay_connected_back_on_during_disconnect_reconnects_at_once():
+    # WiLink doesn't report the intended disconnect, so the coordinator has to
+    # restart the reconnect itself when Stay Connected is back on by then.
+    coord, pad, spawned = make_coordinator(minutes=0)
+    spy_on_listeners(coord)
+    report_intended_disconnect(pad, reports=False)
+
+    async def run():
+        await coord.async_set_stay_connected(False)
+        pad._stay_connected = True  # switched back on in the meantime
+        coord._async_handle_intended_disconnect()
+
+    asyncio.run(run())
+    assert len(spawned) == 1
+
+
+def test_intended_disconnect_with_stay_connected_off_starts_no_reconnect():
+    coord, pad, spawned = make_coordinator(minutes=0)
+    spy_on_listeners(coord)
+    report_intended_disconnect(pad, reports=False)
+    asyncio.run(coord.async_set_stay_connected(False))
+    coord._async_handle_intended_disconnect()
+    assert spawned == []

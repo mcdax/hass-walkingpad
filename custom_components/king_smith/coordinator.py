@@ -303,9 +303,16 @@ class WalkingPadCoordinator(DataUpdateCoordinator[WalkingPadStatus]):
 
         The library reports such a disconnect through the disconnect callback
         for FTMS and Sperax, but not for WiLink, so this doesn't rely on it.
-        Updating twice is harmless; no reconnect is started here.
+        Updating twice is harmless.
+
+        Stay Connected may have been switched back on while the disconnect was
+        running; the reconnect loop then saw the old link and ended. Without a
+        WiLink report nothing would restart it before the next poll, so this
+        checks once. It does nothing while Stay Connected is off, during
+        shutdown, or after an idle release.
         """
         self.async_update_listeners()
+        self._ensure_reconnect_running()
 
     @callback
     def async_add_listener(
