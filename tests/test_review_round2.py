@@ -158,6 +158,7 @@ def _refresh_env(platform_protocol, protocol_now):
         ("unknown", "ftms"),  # new entry: probe-detected FTMS (e.g. Sperax RM-01)
         ("unknown", "sperax"),
         ("ftms", "wilink"),
+        ("sperax", "ftms"),  # FTMS pad misdetected as Sperax (issue #32)
     ],
 )
 def test_learned_protocol_reloads_the_protocol_platforms(setup_with, learned):
