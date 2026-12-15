@@ -8,6 +8,22 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The integration's "Enable debug logging" toggle now also covers the
+  `walkingpad_controller` library.
+
+### Fixed
+
+- **FTMS treadmills misdetected as Sperax.** Some FTMS pads (e.g. the Z3
+  Hybrid, `KS-AP-ZQ3`) also offer the Sperax service `0xFFF0`. Once detected
+  as `sperax` (likely from an incomplete service table right after power-on),
+  they stayed on Sperax for good: the treadmill connected, but belt and speed
+  commands did nothing. With the matching `walkingpad-controller` fix, a
+  stored `sperax` on such a device is detected again and replaced by `ftms`
+  (the entities follow automatically), and a known FTMS protocol is never
+  switched to Sperax. Fixes #32.
+
 ## [1.2.2] - 2026-12-11
 
 Requires `walkingpad-controller` 1.2.1.

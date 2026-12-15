@@ -69,6 +69,9 @@
   "integration_type": "device",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/mcdax/hass-walkingpad/issues",
+  "loggers": [
+    "walkingpad_controller"
+  ],
   "requirements": [
     "walkingpad-controller>=1.2.1,<2",
     "ph4-walkingpad==1.0.2"
