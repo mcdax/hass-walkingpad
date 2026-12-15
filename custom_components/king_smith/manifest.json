@@ -73,10 +73,10 @@
     "walkingpad_controller"
   ],
   "requirements": [
-    "walkingpad-controller>=1.2.1,<2",
+    "walkingpad-controller==1.2.2b1",
     "ph4-walkingpad==1.0.2"
   ],
   "ssdp": [],
-  "version": "1.2.2",
+  "version": "1.2.3b1",
   "zeroconf": []
 }
