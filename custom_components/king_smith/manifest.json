@@ -86,6 +86,6 @@
     "ph4-walkingpad==1.0.2"
   ],
   "ssdp": [],
-  "version": "1.2.3",
+  "version": "1.2.4",
   "zeroconf": []
 }

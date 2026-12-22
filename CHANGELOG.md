@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.4] - 2026-12-22
+
 ### Fixed
 
 - **More treadmills are discovered automatically.** Added the Bluetooth names
