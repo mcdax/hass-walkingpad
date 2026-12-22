@@ -8,6 +8,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **More treadmills are discovered automatically.** Added the Bluetooth names
+  `KS-BDC*` (Korean WalkingPad C2 / WPS1F, `KS-BDC2`), `KS-SMC21C-*` and
+  `ZP-ZEALR1-*` (MC-21 variants the library already knew). Until now they had
+  to be set up manually. Fixes #37.
+
 ## [1.2.3] - 2026-12-15
 
 Requires `walkingpad-controller` 1.2.2.
