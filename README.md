@@ -173,6 +173,7 @@ Brand | Device | BLE Name | Protocol
 KingSmith | KS-Z1D | KS-HD-Z1D | FTMS ¹
 KingSmith | KS-Z1E | KS-HD-Z1E | FTMS ²
 KingSmith | R3 (KS-R3Q) | KS-AP-RQ3 | FTMS ³
+KingSmith | C2, Korean version (WPS1F) | KS-BDC2 | WiLink ⁴
 Sperax | RM-01| SPERAX_RM-01_****** | FTMS
 Sperax | P3 Max | SPERAX_P3MAX | Sperax
 
@@ -181,6 +182,8 @@ Sperax | P3 Max | SPERAX_P3MAX | Sperax
 ² Reported working by the community ([walkingpad-controller#7](https://github.com/mcdax/walkingpad-controller/issues/7)).
 
 ³ Tested with `walkingpad-controller` directly (connect, start, speed, pause, stop). The R3 rejects FTMS STOP while the belt is moving; since [walkingpad-controller 0.6.0](https://github.com/mcdax/walkingpad-controller/releases/tag/v0.6.0), `stop()` pauses first.
+
+⁴ Reported working by the community ([#37](https://github.com/mcdax/hass-walkingpad/issues/37)).
 
 If you have a KingSmith device that uses FTMS (or doesn't work with the legacy protocol), please [open an issue](https://github.com/mcdax/hass-walkingpad/issues) with your device model and BLE name.
 
