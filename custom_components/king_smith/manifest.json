@@ -9,6 +9,9 @@
       "local_name": "KINGSMITH*"
     },
     {
+      "local_name": "KS-BDC*"
+    },
+    {
       "local_name": "KS-BL*"
     },
     {
@@ -33,6 +36,9 @@
       "local_name": "KS-SC-*"
     },
     {
+      "local_name": "KS-SMC21C-*"
+    },
+    {
       "local_name": "KS-ST-*"
     },
     {
@@ -55,6 +61,9 @@
     },
     {
       "local_name": "SPERAX_P3MAX*"
+    },
+    {
+      "local_name": "ZP-ZEALR1-*"
     }
   ],
   "codeowners": [
@@ -77,6 +86,6 @@
     "ph4-walkingpad==1.0.2"
   ],
   "ssdp": [],
-  "version": "1.2.3",
+  "version": "1.2.4",
   "zeroconf": []
 }
