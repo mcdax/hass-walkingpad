@@ -187,6 +187,8 @@ Sperax | P3 Max | SPERAX_P3MAX | Sperax
 
 If you have a KingSmith device that uses FTMS (or doesn't work with the legacy protocol), please [open an issue](https://github.com/mcdax/hass-walkingpad/issues) with your device model and BLE name.
 
+**Not supported:** the Toputure TP6 (`ToputureTP6`). It keeps its distance in the vendor-specific FitShow protocol, which this integration does not speak. See [#42](https://github.com/mcdax/hass-walkingpad/issues/42) for details and an alternative.
+
 ## FAQ
 
 ### My WalkingPad device is not detected
