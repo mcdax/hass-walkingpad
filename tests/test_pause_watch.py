@@ -31,13 +31,12 @@ class WatchingPad:
         self.newer = asyncio.Event()
         controller = self.pad._controller
         controller.pause = self.pause
-        for name in ("start", "stop", "set_speed", "switch_mode"):
+        for name in ("start", "stop", "set_speed"):
             setattr(controller, name, self.command(name))
 
     def command(self, name):
         async def run(*args):
-            if args != (walkingpad.OperatingMode.MANUAL,):
-                self.newer.set()
+            self.newer.set()
             self.trace.append(name)
             return True
 
@@ -53,9 +52,11 @@ class WatchingPad:
         on_watch()
         events = [newer, self.belt_moves, self.watch_ends]
         waits = [asyncio.create_task(e.wait()) for e in events]
-        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-        for wait in waits:
-            wait.cancel()
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in waits:
+                wait.cancel()
         if newer.is_set():
             return False
         if self.belt_moves.is_set():
@@ -77,8 +78,6 @@ async def soon(awaitable):
     [
         ("start_belt", (), "start"),
         ("set_speed", (3.0,), "set_speed"),
-        ("switch_mode", (const.WalkingPadMode.AUTO,), "switch_mode"),
-        ("switch_mode", (const.WalkingPadMode.STANDBY,), "switch_mode"),
         ("stop_belt", (), "stop"),
     ],
 )
@@ -209,6 +208,62 @@ def test_cancelled_pause_leaves_the_lock_to_its_new_owner():
         with pytest.raises(asyncio.CancelledError):
             await pause
         assert sim.pad._ble_lock.locked()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_belt_is_still_paused_if_the_replacing_pause_is_cancelled(answered):
+    # The first pause gave up for the second, so the second must go on.
+    async def run():
+        sim = WatchingPad()
+        first = asyncio.create_task(sim.pad.pause_belt())
+        await asyncio.sleep(0.01)
+        if not answered:
+            sim.answered.clear()
+        second = asyncio.create_task(sim.pad.pause_belt())
+        await asyncio.sleep(0.01)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        sim.answered.set()
+        await soon(first)
+        assert sim.pad._halts_active == 1  # no idle disconnect yet
+        sim.belt_moves.set()
+        await asyncio.sleep(0.01)
+        assert sim.commands == ["pause", "pause", "pause again"]
+        assert sim.pad._halts_active == 0
+        assert not sim.pad._ble_lock.locked()
+
+    asyncio.run(run())
+
+
+def test_cancelled_pause_does_not_hold_up_a_later_start():
+    async def run():
+        sim = WatchingPad()
+        pause = asyncio.create_task(sim.pad.pause_belt())
+        await asyncio.sleep(0.01)
+        pause.cancel()
+        await soon(sim.pad.start_belt())
+        await asyncio.sleep(0.01)
+        assert sim.commands == ["pause", "start"]
+        assert sim.pad._halts_active == 0
+
+    asyncio.run(run())
+
+
+def test_bluetooth_error_during_the_watch_is_reported():
+    async def run():
+        sim = WatchingPad()
+
+        async def pause(on_watch):
+            on_watch()
+            raise walkingpad.BleakError("boom")
+
+        sim.pad._controller.pause = pause
+        with pytest.raises(HomeAssistantError, match="boom"):
+            await soon(sim.pad.pause_belt())
+        assert not sim.pad._ble_lock.locked()
         assert sim.pad._halts_active == 0
 
     asyncio.run(run())

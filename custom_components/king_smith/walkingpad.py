@@ -152,8 +152,8 @@ class WalkingPad:
         # Bumped by every stop/pause: a start or speed change requested before
         # it, but not sent yet, is dropped.
         self._halt_generation = 0
-        # Counts the starts, speed changes and halts handed to the library.
-        # Each takes over from a pause still watching the belt (see _pause).
+        # Counts the starts, speed changes, stops and pauses handed to the
+        # library. Each takes over from a pause still watching the belt.
         self._belt_commands = 0
         # A sound change is running (it holds the BLE lock), and the number
         # of stop/pause commands in progress; those may run without the lock.
@@ -602,7 +602,7 @@ class WalkingPad:
             )
 
     async def _belt_command(self, command: Callable[[], Awaitable[object]]) -> object:
-        """Hand a start, speed change or halt to the library and count it."""
+        """Hand a start, speed change or stop to the library and count it."""
         self._belt_commands += 1
         return await command()
 
@@ -610,11 +610,25 @@ class WalkingPad:
         """Pause in the library; None if a newer belt command took over.
 
         ``on_watch`` is called once the pad has rejected the PAUSE (at rest or
-        in the start countdown) and the library only watches the belt.
+        in the start countdown) and the library only watches the belt. It
+        goes on watching if the caller is cancelled: this pause may have taken
+        over from an earlier one, and the belt may be about to start.
         """
         self._belt_commands += 1
         belt_commands = self._belt_commands
-        result = await self._controller.pause(on_watch)
+
+        async def pause() -> bool:
+            self._halts_active += 1  # keeps the link up
+            try:
+                return await self._controller.pause(on_watch)
+            finally:
+                self._halts_active -= 1
+                await self.disconnect_after_command()
+
+        task = asyncio.create_task(pause(), name="walkingpad-pause")
+        # Nobody else reads the error once the caller is gone.
+        task.add_done_callback(lambda t: t.cancelled() or t.exception())
+        result = await asyncio.shield(task)
         if result is False and self._belt_commands != belt_commands:
             _LOGGER.debug("Pause superseded by a newer command")
             return None
@@ -625,8 +639,7 @@ class WalkingPad:
     ) -> None:
         """Run a stop/pause under the BLE lock, which it may release early.
 
-        ``command`` gets a callback for that. _halts_active then keeps the
-        link up until the command is done.
+        ``command`` gets a callback for that.
         """
         await self._ble_lock.acquire()
         locked = True
@@ -637,11 +650,9 @@ class WalkingPad:
                 locked = False
                 self._ble_lock.release()
 
-        self._halts_active += 1
         try:
             await self._run_command_unlocked(lambda: command(release), required=True)
         finally:
-            self._halts_active -= 1
             release()
 
     async def _run_halt(
@@ -855,17 +866,10 @@ class WalkingPad:
         self, mode: WalkingPadMode, halt_generation: int
     ) -> None:
         """Switch the WalkingPad mode (caller must hold _ble_lock)."""
-
         # Map HA WalkingPadMode to library OperatingMode inside the command,
         # so it runs within the command's error handling as before.
-        def switch() -> Awaitable[object]:
-            return self._controller.switch_mode(OperatingMode(mode.value))
-
         await self._run_command_unlocked(
-            # Auto starts an FTMS belt and standby stops it; manual does nothing.
-            switch
-            if mode is WalkingPadMode.MANUAL
-            else lambda: self._belt_command(switch),
+            lambda: self._controller.switch_mode(OperatingMode(mode.value)),
             # Standby itself is a halt and must never be dropped or refused.
             halt_generation=(
                 None if mode is WalkingPadMode.STANDBY else halt_generation
