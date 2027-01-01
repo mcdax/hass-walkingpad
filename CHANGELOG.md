@@ -8,7 +8,19 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.5] - 2027-01-01
+
+Requires `walkingpad-controller` 1.2.3.
+
 ### Fixed
+
+- **The WalkingPad Z3 (`KS-AP-ZF3`, `KS-Z3F`) can be controlled.** It showed
+  data but ignored start, speed and stop.
+- **Switching the belt off during the 3-2-1 countdown works** (KingSmith pads
+  with FTMS). The pad rejects the command then, and the belt kept running. Now
+  it is paused as soon as it moves. On a pad that is already at rest, switching
+  off can therefore take about 8 seconds, and other commands wait for it.
+- Status messages without a speed are no longer read as 0 km/h.
 
 - **The entities show a new connection right away.** They used to wait for the
   next status update. A pad that was unlocked while connecting (KS-Z3F) sends
