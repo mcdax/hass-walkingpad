@@ -8,6 +8,17 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Requires `walkingpad-controller` 1.2.4.
+
+### Fixed
+
+- **Other commands no longer wait after switching off a belt at rest**
+  (KingSmith pads with FTMS). The pad is still watched for about 8 seconds, in
+  case it is in the start countdown. A start, speed change or stop sent from
+  Home Assistant in that time now takes effect right away. A start with the
+  remote in the first seconds can't be told from a countdown that was already
+  running, so the belt is still paused then; press start again.
+
 ## [1.2.5] - 2027-01-01
 
 Requires `walkingpad-controller` 1.2.3.
