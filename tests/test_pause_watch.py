@@ -206,6 +206,25 @@ def test_nothing_is_sent_before_the_pad_answered_the_pause(accepts):
     asyncio.run(run())
 
 
+@pytest.mark.parametrize(
+    ("name", "args"), [("start_belt", ()), ("set_speed", (3.0,))]
+)
+def test_command_waiting_for_the_repeated_pause_is_dropped_by_a_halt(name, args):
+    async def run():
+        sim = WatchingPad()
+        answered = asyncio.Event()
+        sim.pad._controller.wait_for_pending_pause = answered.wait
+        on = asyncio.create_task(getattr(sim.pad, name)(*args))
+        await asyncio.sleep(0.01)
+        off = asyncio.create_task(sim.pad.stop_belt())
+        await asyncio.sleep(0.01)
+        answered.set()
+        await soon(asyncio.gather(on, off))
+        assert sim.commands == ["stop"]
+
+    asyncio.run(run())
+
+
 def test_start_requested_before_the_pause_is_still_dropped():
     async def run():
         sim = WatchingPad()

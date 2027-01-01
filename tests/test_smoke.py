@@ -158,6 +158,9 @@ class FakeController:
         self.protocol = const.ProtocolType.FTMS
         self.connected = True
 
+    async def wait_for_pending_pause(self):
+        pass
+
     def __getattr__(self, name):
         async def command(*args):
             self.trace.append(name)

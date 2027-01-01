@@ -695,11 +695,12 @@ class WalkingPad:
     ) -> None:
         """Connect if needed, run ``command()``, then schedule the idle disconnect.
 
-        Caller must hold _ble_lock; ``command`` may release it. A connect already in flight (e.g. the
-        reconnect loop) is awaited instead of dropping the command; a BLE
-        error marks the link down. With ``required`` (stop/pause), not
-        reaching the device, a BLE error or a command the library reports as
-        failed raises HomeAssistantError, so the user sees it.
+        Caller must hold _ble_lock; ``command`` may release it. A connect
+        already in flight (e.g. the reconnect loop) is awaited instead of
+        dropping the command; a BLE error marks the link down. With
+        ``required`` (stop/pause), not reaching the device, a BLE error or a
+        command the library reports as failed raises HomeAssistantError, so
+        the user sees it.
 
         With ``halt_generation``, the command is dropped if a stop/pause was
         requested since that generation. A ``belt_control`` command raises
@@ -733,6 +734,11 @@ class WalkingPad:
             return
 
         try:
+            if halt_generation is not None:
+                # A watching pause may just be halting the belt. Wait for that
+                # here and not in the library, so a stop/pause requested
+                # meanwhile still drops this command.
+                await self._controller.wait_for_pending_pause()
             if halt_generation is not None and halt_generation != self._halt_generation:
                 _LOGGER.info("Stop or pause requested meanwhile; command dropped")
                 if required:
