@@ -113,6 +113,9 @@ def test_coordinator_listens_for_idle_timer_disconnects(monkeypatch):
         def register_disconnect_callback(self, callback):
             registered["disconnect"] = callback
 
+        def register_connect_callback(self, callback):
+            registered["connect"] = callback
+
         def register_idle_disconnect_callback(self, callback):
             registered["idle"] = callback
 
@@ -121,6 +124,7 @@ def test_coordinator_listens_for_idle_timer_disconnects(monkeypatch):
     )
     coord = coordinator_mod.WalkingPadCoordinator(None, Pad(), "e1")
     assert registered["idle"] == coord._async_handle_intended_disconnect
+    assert registered["connect"] == coord._async_handle_connect
 
 
 def test_stay_connected_back_on_during_disconnect_reconnects_at_once():
