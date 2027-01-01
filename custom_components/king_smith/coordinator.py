@@ -81,6 +81,7 @@ class WalkingPadCoordinator(DataUpdateCoordinator[WalkingPadStatus]):
         self._shutting_down = False
         self.walkingpad_device.register_status_callback(self._async_handle_update)
         self.walkingpad_device.register_disconnect_callback(self._async_handle_disconnect)
+        self.walkingpad_device.register_connect_callback(self._async_handle_connect)
         self.walkingpad_device.register_idle_disconnect_callback(
             self._async_handle_intended_disconnect
         )
@@ -235,6 +236,12 @@ class WalkingPadCoordinator(DataUpdateCoordinator[WalkingPadStatus]):
         if device.sw_version != firmware_version:
             device_registry.async_update_device(device.id, sw_version=firmware_version)
         self._firmware_pushed = True
+
+    @callback
+    def _async_handle_connect(self) -> None:
+        """Show the new link right away instead of with the next status update."""
+        self._async_push_firmware_once()
+        self.async_update_listeners()
 
     @callback
     def _async_handle_disconnect(self) -> None:

@@ -8,6 +8,13 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **The entities show a new connection right away.** They used to wait for the
+  next status update. A pad that was unlocked while connecting (KS-Z3F) sends
+  none until the belt moves, so it looked disconnected although it could be
+  controlled.
+
 ## [1.2.4] - 2026-12-22
 
 ### Fixed

@@ -122,6 +122,7 @@ class WalkingPad:
         self._callbacks: list[Callable[[WalkingPadStatus], None]] = []
         self._disconnect_callbacks: list[Callable[[], None]] = []
         self._idle_disconnect_callbacks: list[Callable[[], None]] = []
+        self._connect_callbacks: list[Callable[[], None]] = []
         self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
 
         # BLE operation lock — serialises all BLE operations so coordinator
@@ -227,6 +228,22 @@ class WalkingPad:
     def register_disconnect_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback fired when the BLE link drops."""
         self._disconnect_callbacks.append(callback)
+
+    def register_connect_callback(self, callback: Callable[[], None]) -> None:
+        """Register a callback fired after each successful connection.
+
+        A pad that had to be unlocked sends no data while the belt stands
+        still, so a first status update may not follow for a long time.
+        """
+        self._connect_callbacks.append(callback)
+
+    def _fire_connect_callbacks(self) -> None:
+        """Run the connect callbacks; a failing one doesn't stop the others."""
+        for callback in self._connect_callbacks:
+            try:
+                callback()
+            except Exception:
+                _LOGGER.exception("Error in connect callback")
 
     def register_idle_disconnect_callback(self, callback: Callable[[], None]) -> None:
         """Register a callback fired after the idle timer closed the link.
@@ -505,6 +522,7 @@ class WalkingPad:
                 "Connected to WalkingPad via %s protocol",
                 self._controller.protocol.value,
             )
+            self._fire_connect_callbacks()
         except (BleakError, TimeoutError) as err:
             _LOGGER.warning("Unable to connect to WalkingPad: %s", _describe(err))
             self._connection_status = WalkingPadConnectionStatus.NOT_CONNECTED
