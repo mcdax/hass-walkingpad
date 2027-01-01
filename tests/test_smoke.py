@@ -184,7 +184,7 @@ def make_pad(status, fail, trace):
     pad._closed = False
     pad._idle_generation = 0
     pad._halt_generation = 0
-    pad._belt_commands = 0
+    pad._run_commands = 0
     pad._sound_active = False
     pad._halts_active = 0
     pad._last_command_at = 0.0
@@ -232,8 +232,7 @@ def test_stop_during_a_reconnect_runs_once_the_connect_finishes():
         await pad.stop_belt()
 
     asyncio.run(run())
-    # The timer is set when the halt is done and again by its caller.
-    assert trace == ["stop", "disconnect_after_command", "disconnect_after_command"]
+    assert trace == ["stop", "disconnect_after_command"]
 
 
 def test_stop_reports_an_unreachable_device(monkeypatch):
