@@ -1,6 +1,6 @@
-# This Dockerfile is a copy of https://github.com/devcontainers/images/blob/main/src/python/.devcontainer/Dockerfile with a hardcoded variant, since the devcontainer is not yet available for python 3.13.2
+# This Dockerfile is a copy of https://github.com/devcontainers/images/blob/main/src/python/.devcontainer/Dockerfile with a hardcoded variant, since the devcontainer is not yet available for python 3.14.2
 
-FROM python:3.13.2
+FROM python:3.14.2
 
 RUN apt-get update && export DEBIAN_FRONTEND=noninteractive \
     # Remove imagemagick due to https://security-tracker.debian.org/tracker/CVE-2019-10131
