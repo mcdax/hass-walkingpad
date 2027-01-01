@@ -22,7 +22,7 @@ jobs:
         - name: "Set up Python"
           uses: actions/setup-python@v7
           with:
-            python-version: "3.13"
+            python-version: "3.14"
 
         # Only ruff is needed here; pin it to the version in requirements.txt
         # instead of installing all of Home Assistant.

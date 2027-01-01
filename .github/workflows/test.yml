@@ -22,15 +22,13 @@ jobs:
       - name: "Set up Python"
         uses: "actions/setup-python@v7"
         with:
-          python-version: "3.13"
+          python-version: "3.14"
           cache: "pip"
 
       - name: "Install requirements"
         # The library version comes from manifest.json, not requirements.txt.
         run: |
           python3 -m pip install -r requirements.txt pytest
-          # homeassistant 2025.8's aiodns pin breaks with pycares 5.
-          python3 -m pip install "pycares<5"
           python3 -m pip install "$(python3 -c "import json; print(next(r for r in json.load(open('custom_components/king_smith/manifest.json'))['requirements'] if r.startswith('walkingpad-controller')))")"
 
       - name: "Run"
