@@ -31,6 +31,7 @@ class WatchingPad:
         self.newer = asyncio.Event()
         controller = self.pad._controller
         controller.pause = self.pause
+        controller.switch_mode = self.switch_mode
         for name in ("start", "stop", "set_speed"):
             setattr(controller, name, self.command(name))
 
@@ -41,6 +42,12 @@ class WatchingPad:
             return True
 
         return run
+
+    async def switch_mode(self, mode):
+        if mode is walkingpad.OperatingMode.STANDBY:
+            return await self.pad._controller.stop()
+        self.trace.append("switch_mode")
+        return True
 
     async def pause(self, on_watch):
         self.newer.set()
@@ -234,6 +241,58 @@ def test_belt_is_still_paused_if_the_replacing_pause_is_cancelled(answered):
         assert sim.commands == ["pause", "pause", "pause again"]
         assert sim.pad._halts_active == 0
         assert not sim.pad._ble_lock.locked()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("standby", [True, False])
+def test_replacing_stop_is_finished_if_its_caller_is_cancelled(standby):
+    async def run():
+        sim = WatchingPad()
+
+        async def stop():
+            sim.newer.set()
+            sim.trace.append("stop")
+            await sim.belt_moves.wait()
+            sim.trace.append("stop again")
+            return True
+
+        sim.pad._controller.stop = stop
+        first = asyncio.create_task(sim.pad.pause_belt())
+        await asyncio.sleep(0.01)
+        second = asyncio.create_task(
+            sim.pad.switch_mode(const.WalkingPadMode.STANDBY)
+            if standby
+            else sim.pad.stop_belt()
+        )
+        await asyncio.sleep(0.01)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        # Standby reports nothing itself, so there the pause does.
+        assert isinstance(
+            (await asyncio.gather(first, return_exceptions=True))[0],
+            HomeAssistantError if standby else type(None),
+        )
+        assert sim.pad._halts_active == 1  # no idle disconnect yet
+        sim.belt_moves.set()
+        await asyncio.sleep(0.01)
+        assert sim.commands == ["pause", "stop", "stop again"]
+        assert sim.pad._halts_active == 0
+
+    asyncio.run(run())
+
+
+def test_speed_zero_is_a_pause():
+    async def run():
+        sim = WatchingPad()
+        sim.pad._remote_control_enabled = False  # halting always works
+        pause = asyncio.create_task(sim.pad.set_speed(0))
+        await asyncio.sleep(0.01)
+        assert not sim.pad._ble_lock.locked()
+        sim.belt_moves.set()
+        await soon(pause)
+        assert sim.commands == ["pause", "pause again"]
 
     asyncio.run(run())
 

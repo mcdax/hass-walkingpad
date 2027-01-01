@@ -232,7 +232,8 @@ def test_stop_during_a_reconnect_runs_once_the_connect_finishes():
         await pad.stop_belt()
 
     asyncio.run(run())
-    assert trace == ["stop", "disconnect_after_command"]
+    # The timer is set when the halt is done and again by its caller.
+    assert trace == ["stop", "disconnect_after_command", "disconnect_after_command"]
 
 
 def test_stop_reports_an_unreachable_device(monkeypatch):

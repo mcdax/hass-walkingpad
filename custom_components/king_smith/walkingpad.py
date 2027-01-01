@@ -606,29 +606,35 @@ class WalkingPad:
         self._belt_commands += 1
         return await command()
 
-    async def _pause(self, on_watch: Callable[[], None]) -> bool | None:
-        """Pause in the library; None if a newer belt command took over.
+    async def _finish_halt(self, halt: Callable[[], Awaitable[object]]) -> object:
+        """Run a stop/pause in the library to its end, even if cancelled.
 
-        ``on_watch`` is called once the pad has rejected the PAUSE (at rest or
-        in the start countdown) and the library only watches the belt. It
-        goes on watching if the caller is cancelled: this pause may have taken
-        over from an earlier one, and the belt may be about to start.
+        It may have taken over from a pause that was watching the belt, so if
+        it gave up with its caller, nobody would halt a belt about to start.
         """
-        self._belt_commands += 1
-        belt_commands = self._belt_commands
 
-        async def pause() -> bool:
+        async def run() -> object:
             self._halts_active += 1  # keeps the link up
             try:
-                return await self._controller.pause(on_watch)
+                return await halt()
             finally:
                 self._halts_active -= 1
                 await self.disconnect_after_command()
 
-        task = asyncio.create_task(pause(), name="walkingpad-pause")
+        task = asyncio.create_task(run(), name="walkingpad-halt")
         # Nobody else reads the error once the caller is gone.
         task.add_done_callback(lambda t: t.cancelled() or t.exception())
-        result = await asyncio.shield(task)
+        return await asyncio.shield(task)
+
+    async def _pause(self, on_watch: Callable[[], None]) -> object:
+        """Pause in the library; None if a newer belt command took over.
+
+        ``on_watch`` is called once the pad has rejected the PAUSE (at rest or
+        in the start countdown) and the library only watches the belt.
+        """
+        self._belt_commands += 1
+        belt_commands = self._belt_commands
+        result = await self._finish_halt(lambda: self._controller.pause(on_watch))
         if result is False and self._belt_commands != belt_commands:
             _LOGGER.debug("Pause superseded by a newer command")
             return None
@@ -790,7 +796,9 @@ class WalkingPad:
         time/distance/steps across the pause/resume cycle.
         """
         await self._run_halt(
-            lambda _release: self._belt_command(self._controller.stop)
+            lambda _release: self._belt_command(
+                lambda: self._finish_halt(self._controller.stop)
+            )
         )
 
     async def pause_belt(self) -> None:
@@ -808,7 +816,10 @@ class WalkingPad:
         await self._run_halt(self._pause)
 
     async def set_speed(self, speed: float) -> None:
-        """Set the belt speed in km/h."""
+        """Set the belt speed in km/h; 0 pauses the belt."""
+        if speed <= 0:
+            await self.pause_belt()
+            return
         await self._run_command(
             lambda: self._belt_command(lambda: self._controller.set_speed(speed)),
             halt_generation=self._halt_generation,
@@ -868,8 +879,14 @@ class WalkingPad:
         """Switch the WalkingPad mode (caller must hold _ble_lock)."""
         # Map HA WalkingPadMode to library OperatingMode inside the command,
         # so it runs within the command's error handling as before.
+        def switch() -> Awaitable[object]:
+            return self._controller.switch_mode(OperatingMode(mode.value))
+
         await self._run_command_unlocked(
-            lambda: self._controller.switch_mode(OperatingMode(mode.value)),
+            # Standby stops an FTMS belt.
+            (lambda: self._finish_halt(switch))
+            if mode is WalkingPadMode.STANDBY
+            else switch,
             # Standby itself is a halt and must never be dropped or refused.
             halt_generation=(
                 None if mode is WalkingPadMode.STANDBY else halt_generation
