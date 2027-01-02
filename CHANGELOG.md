@@ -8,6 +8,8 @@ Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.6] - 2027-01-02
+
 Requires `walkingpad-controller` 1.2.4.
 
 ### Fixed
