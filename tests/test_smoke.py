@@ -158,6 +158,9 @@ class FakeController:
         self.protocol = const.ProtocolType.FTMS
         self.connected = True
 
+    async def wait_for_pending_pause(self):
+        pass
+
     def __getattr__(self, name):
         async def command(*args):
             self.trace.append(name)
@@ -184,6 +187,7 @@ def make_pad(status, fail, trace):
     pad._closed = False
     pad._idle_generation = 0
     pad._halt_generation = 0
+    pad._run_commands = 0
     pad._sound_active = False
     pad._halts_active = 0
     pad._last_command_at = 0.0
